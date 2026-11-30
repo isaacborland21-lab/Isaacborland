@@ -1,0 +1,75 @@
+/* extra styles for the Delinquent sidewalks tab (the rest comes from the graffiti tracker's stylesheet) */
+.blank { outline: 2px solid #e5484d; outline-offset: 1px; }
+
+.intro {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  margin: 0 0 12px;
+}
+
+.warn {
+  border: 1px solid rgba(240, 180, 60, 0.55);
+  background: rgba(240, 180, 60, 0.12);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  margin: 10px 0;
+}
+
+.onsite {
+  border: 2px solid var(--accent);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 14px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.onsite h3 { margin: 0 0 2px; font-size: 18px; }
+.onsiteTop { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+
+.askNote {
+  font-size: 13px;
+  line-height: 1.45;
+  border-left: 3px solid #e5484d;
+  padding: 6px 10px;
+  margin: 8px 0 0;
+  color: var(--text);
+}
+
+.periodBar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.periodBar b { font-size: 16px; text-align: center; flex: 1; }
+
+.tableWrap { overflow-x: auto; margin: 10px 0; }
+.table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.table th, .table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--surface-border); vertical-align: top; }
+.table th { font-weight: 600; color: var(--text-dim); white-space: nowrap; }
+.table td.num, .table th.num { text-align: right; white-space: nowrap; }
+.table tfoot td { font-weight: 700; border-bottom: 0; }
+.yes { color: #ff8a80; font-weight: 700; }
+
+.times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+@media print {
+  .noPrint { display: none !important; }
+}
+
+/* time pickers aren't covered by the shared form styles */
+.time {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border: 1px solid var(--surface-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+/* the big Arrived / Done buttons (same look as the photo buttons, but a real <button>) */
+.bigBtn {
+  width: 100%;
+  border: 0;
+  font-family: inherit;
+}

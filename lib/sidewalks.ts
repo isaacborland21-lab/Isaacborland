@@ -1,0 +1,484 @@
+import { Fail, Fields, Ok, clean, csvSafe, isDate, localDate, localParts } from "@/lib/graffiti";
+
+// Pure logic for the Delinquent sidewalks tab. No database, no Next.js: the API routes, the tab and the tests
+// all share this file, so keep it safe to load in the browser.
+//
+// What it replaces: the crew's "Delinquent Sidewalk Snow Removal Property Completion Form" (Google Form).
+// One row = one property the crew cleared (or started to clear) because the owner didn't. The form asked for:
+//   address · date of removal · time arrived · time left · square feet cleared · asked to leave by the owner? · notes
+// Here the phone fills most of it: GPS gives the address, "Arrived" stamps the arrival time and the date,
+// "Done" stamps the time left. The crew only types the square feet and answers the yes/no.
+// The city bills these in half-month periods (Feb 1-15, Feb 16-28...), so the report works in those.
+
+export const SIDEWALK_STATUSES = ["on_site", "done"] as const;
+export type SidewalkStatus = (typeof SIDEWALK_STATUSES)[number];
+export const SIDEWALK_STATUS_LABEL: Record<SidewalkStatus, string> = { on_site: "On site", done: "Done" };
+
+/** A typo guard (a city block of sidewalk is a few thousand sq ft), not a business limit. */
+export const MAX_SQFT = 1_000_000;
+/** A property visit longer than this is almost certainly a wrong time typed in. */
+export const MAX_VISIT_MIN = 16 * 60;
+export const MAX_DAYS_BACK = 366;
+
+export type Sidewalk = {
+  id: number;
+  status: SidewalkStatus;
+  address: string;
+  lat: number | null;
+  lng: number | null;
+  /** Date of removal, a local calendar day YYYY-MM-DD. */
+  work_date: string;
+  arrived_at: string | null;
+  left_at: string | null;
+  sqft: number | null;
+  /** Asked to leave by the owner before the work was finished. Null until answered. */
+  asked_to_leave: boolean | null;
+  notes: string | null;
+  created_at: string;
+  created_by_name: string | null;
+  done_by_name: string | null;
+  /** Set by the server: true when the signed-in person logged it. */
+  mine?: boolean;
+};
+
+type Meta = { owner?: boolean; tabAdmin?: Record<string, boolean | undefined> } | null | undefined;
+
+/** May log and see delinquent sidewalks: the owner, or anyone given the "sidewalks" switch in the Admin tab. */
+export function canUseSidewalks(meta: Meta): boolean {
+  if (!meta) return false;
+  return meta.owner === true || meta.tabAdmin?.sidewalks === true;
+}
+
+/** May open the period report (totals + CSV for billing): the owner, or the sidewalks switch AND the invoice switch. */
+export function canReportSidewalks(meta: Meta): boolean {
+  if (!meta) return false;
+  return meta.owner === true || (meta.tabAdmin?.sidewalks === true && meta.tabAdmin?.invoice === true);
+}
+
+export function isSidewalkStatus(v: unknown): v is SidewalkStatus {
+  return typeof v === "string" && (SIDEWALK_STATUSES as readonly string[]).includes(v);
+}
+
+// ---------- Small parsers ----------
+
+/** "1,250" / "1250 sq ft" -> 1250. Blank -> null. Whole square feet, 0 allowed (asked to leave before starting). */
+export function parseSqft(v: string | null | undefined): Ok<{ value: number | null }> | Fail {
+  const s = (v ?? "").trim().replace(/,/g, "").replace(/\s*(sq\.?\s*ft\.?|sqft|ft2|sf)\s*$/i, "");
+  if (s === "") return { ok: true, value: null };
+  if (!/^\d+(\.\d+)?$/.test(s)) return { ok: false, error: "Square feet must be a number, like 450." };
+  const n = Math.round(Number(s));
+  if (n > MAX_SQFT) return { ok: false, error: "That's too many square feet. Check the number." };
+  return { ok: true, value: n };
+}
+
+/** "yes" / "no" (also true/false) -> boolean. Blank -> null. */
+export function parseYesNo(v: string | null | undefined): Ok<{ value: boolean | null }> | Fail {
+  const s = (v ?? "").trim().toLowerCase();
+  if (s === "") return { ok: true, value: null };
+  if (s === "yes" || s === "true") return { ok: true, value: true };
+  if (s === "no" || s === "false") return { ok: true, value: false };
+  return { ok: false, error: "Answer yes or no: were you asked to leave?" };
+}
+
+/** "07:30" / "7:30" / "19:05" (24-hour, what a phone's time picker sends) -> minutes after midnight. */
+export function parseClock(v: string | null | undefined): number | null {
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec((v ?? "").trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h > 23 || mi > 59) return null;
+  return h * 60 + mi;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const DAY_MS = 86_400_000;
+
+/** The instant a wall-clock time happens on a calendar day in `tz` (daylight saving handled). */
+export function zonedMs(day: string, minuteOfDay: number, tz: string): number {
+  const [y, mo, d] = day.split("-").map(Number);
+  const guess = Date.UTC(y, mo - 1, d, Math.floor(minuteOfDay / 60), minuteOfDay % 60, 0);
+  let ms = guess;
+  for (let i = 0; i < 2; i++) {
+    const p = localParts(iso(ms), tz);
+    ms = guess - (Date.UTC(Number(p.y), Number(p.mo) - 1, Number(p.d), Number(p.h), Number(p.mi), Number(p.s)) - ms);
+  }
+  return ms;
+}
+
+/** "07:30" for an instant in `tz` (to prefill the time boxes when editing). */
+export function clockOf(isoStr: string | null, tz: string): string {
+  if (!isoStr) return "";
+  const p = localParts(isoStr, tz);
+  return `${p.h}:${p.mi}`;
+}
+
+/** The day after YYYY-MM-DD. */
+export function nextDay(day: string): string {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d) + DAY_MS).toISOString().slice(0, 10);
+}
+
+/** A date of removal: a real date, not in the future, not more than a year back (catches 2025 typed for 2026). */
+export function checkWorkDate(raw: string | undefined, nowMs: number, tz: string): Ok<{ day: string }> | Fail {
+  const day = (raw ?? "").trim();
+  if (!isDate(day)) return { ok: false, error: "Pick the date of removal." };
+  const today = localDate(iso(nowMs), tz);
+  if (day > today) return { ok: false, error: "The date of removal can't be in the future." };
+  const [y, m, d] = day.split("-").map(Number);
+  if (nowMs - Date.UTC(y, m - 1, d) > MAX_DAYS_BACK * DAY_MS) return { ok: false, error: "That date is more than a year back. Check the year." };
+  return { ok: true, day };
+}
+
+/**
+ * Arrived / left typed as clock times on the date of removal. A "left" earlier than "arrived" is read as
+ * crossing midnight (11:40 PM -> 12:20 AM), as long as the visit stays under MAX_VISIT_MIN.
+ */
+export function visitTimes(day: string, arrived: string | undefined, left: string | undefined, tz: string): Ok<{ arrived_at: string; left_at: string | null }> | Fail {
+  const a = parseClock(arrived);
+  if (a === null) return { ok: false, error: "Enter the time you arrived." };
+  const arrivedMs = zonedMs(day, a, tz);
+  if ((left ?? "").trim() === "") return { ok: true, arrived_at: iso(arrivedMs), left_at: null };
+  const l = parseClock(left);
+  if (l === null) return { ok: false, error: "Enter the time you left." };
+  let leftMs = zonedMs(day, l, tz);
+  if (leftMs < arrivedMs) leftMs = zonedMs(nextDay(day), l, tz);
+  if (leftMs - arrivedMs > MAX_VISIT_MIN * 60_000) return { ok: false, error: "Time left is before time arrived. Check both times (and AM / PM)." };
+  return { ok: true, arrived_at: iso(arrivedMs), left_at: iso(leftMs) };
+}
+
+/** Whole minutes on site, or null while still there. */
+export function minutesOnSite(r: Pick<Sidewalk, "arrived_at" | "left_at">): number | null {
+  if (!r.arrived_at || !r.left_at) return null;
+  const a = Date.parse(r.arrived_at);
+  const b = Date.parse(r.left_at);
+  if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
+  return Math.round((b - a) / 60_000);
+}
+
+function parseCoord(v: string | undefined, limit: number): number | null {
+  const s = (v ?? "").trim();
+  if (s === "") return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || Math.abs(n) > limit) return null;
+  return n;
+}
+function pinOf(fields: Fields): { lat: number | null; lng: number | null } {
+  const lat = parseCoord(fields.lat, 90);
+  const lng = parseCoord(fields.lng, 180);
+  if (lat === null || lng === null) return { lat: null, lng: null };
+  return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+}
+
+const ADDRESS_MAX = 200;
+const NOTES_MAX = 2000;
+
+/** What a finished visit must have, as the crew would read it. */
+function missingForDone(v: { sqft: number | null; asked_to_leave: boolean | null }): string[] {
+  const out: string[] = [];
+  if (v.sqft === null) out.push("the square feet cleared");
+  if (v.asked_to_leave === null) out.push("whether the owner asked you to leave");
+  return out;
+}
+const needMsg = (missing: string[]) => `Fill in ${missing.join(" and ")}.`;
+
+// ---------- Create ----------
+
+export type NewSidewalk = {
+  status: SidewalkStatus;
+  address: string;
+  lat: number | null;
+  lng: number | null;
+  work_date: string;
+  arrived_at: string;
+  left_at: string | null;
+  sqft: number | null;
+  asked_to_leave: boolean | null;
+  notes: string | null;
+};
+
+/**
+ * mode "arrive" (default): the crew just got to the property. Address required; the date of removal and the
+ *   arrival time are now. Square feet and the yes/no come when they tap Done.
+ * mode "done": logging a property after the fact, like the old form: every field typed in.
+ */
+export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string): Ok<{ row: NewSidewalk }> | Fail {
+  const address = clean(fields.address, ADDRESS_MAX);
+  if (!address) return { ok: false, error: "Enter the property address (or tap Use GPS)." };
+  const pin = pinOf(fields);
+  const notes = clean(fields.notes, NOTES_MAX);
+
+  if (fields.mode !== "done") {
+    return {
+      ok: true,
+      row: { status: "on_site", address, ...pin, work_date: localDate(iso(nowMs), tz), arrived_at: iso(nowMs), left_at: null, sqft: null, asked_to_leave: null, notes },
+    };
+  }
+
+  const day = checkWorkDate(fields.work_date, nowMs, tz);
+  if (!day.ok) return day;
+  if ((fields.left ?? "").trim() === "") return { ok: false, error: "Enter the time you left." };
+  const t = visitTimes(day.day, fields.arrived, fields.left, tz);
+  if (!t.ok) return t;
+  if (t.left_at !== null && Date.parse(t.left_at) > nowMs + 5 * 60_000) return { ok: false, error: "Time left can't be in the future." };
+  const sq = parseSqft(fields.sqft);
+  if (!sq.ok) return sq;
+  const yn = parseYesNo(fields.asked_to_leave);
+  if (!yn.ok) return yn;
+  const missing = missingForDone({ sqft: sq.value, asked_to_leave: yn.value });
+  if (missing.length) return { ok: false, error: needMsg(missing) };
+  return {
+    ok: true,
+    row: { status: "done", address, ...pin, work_date: day.day, arrived_at: t.arrived_at, left_at: t.left_at, sqft: sq.value, asked_to_leave: yn.value, notes },
+  };
+}
+
+// ---------- Update ----------
+
+export type CurrentSidewalk = Pick<Sidewalk, "status" | "work_date" | "arrived_at" | "left_at" | "sqft" | "asked_to_leave">;
+
+export type SidewalkPatch = Partial<Omit<NewSidewalk, "arrived_at"> & { arrived_at: string }>;
+
+/**
+ * act "finish": tap Done on a visit in progress. Stamps the time left as now; square feet and the yes/no are required.
+ * act "reopen": back to On site (a mis-tap on Done). Keeps everything typed; clears the time left.
+ * Otherwise: an edit. Any of address, work_date, arrived, left (clock times), sqft, asked_to_leave, notes.
+ * A finished visit must still have its square feet, yes/no and both times after the edit.
+ */
+export function computeSidewalkUpdate(row: CurrentSidewalk, fields: Fields, nowMs: number, tz: string): Ok<{ patch: SidewalkPatch }> | Fail {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(fields, k);
+  const patch: SidewalkPatch = {};
+
+  if (has("address")) {
+    const a = clean(fields.address, ADDRESS_MAX);
+    if (!a) return { ok: false, error: "The address can't be blank." };
+    patch.address = a;
+  }
+  if (has("lat") || has("lng")) Object.assign(patch, pinOf(fields));
+  if (has("notes")) patch.notes = clean(fields.notes, NOTES_MAX);
+  if (has("sqft")) {
+    const sq = parseSqft(fields.sqft);
+    if (!sq.ok) return sq;
+    patch.sqft = sq.value;
+  }
+  if (has("asked_to_leave")) {
+    const yn = parseYesNo(fields.asked_to_leave);
+    if (!yn.ok) return yn;
+    patch.asked_to_leave = yn.value;
+  }
+
+  let status: SidewalkStatus = row.status;
+  if (fields.act === "finish") {
+    if (row.status === "done") return { ok: false, error: "This property is already marked done." };
+    status = "done";
+    let left = nowMs;
+    if (row.arrived_at) left = Math.max(left, Date.parse(row.arrived_at));
+    patch.left_at = iso(left);
+  } else if (fields.act === "reopen") {
+    if (row.status !== "done") return { ok: false, error: "This property is not marked done." };
+    status = "on_site";
+    patch.left_at = null;
+  }
+  if (status !== row.status) patch.status = status;
+
+  // typed date / times (the edit form): rebuild both times from the day + clock times, keeping what wasn't sent
+  if (fields.act === undefined && (has("work_date") || has("arrived") || has("left"))) {
+    const day = has("work_date") ? checkWorkDate(fields.work_date, nowMs, tz) : ({ ok: true, day: row.work_date } as const);
+    if (!day.ok) return day;
+    const arrived = has("arrived") ? fields.arrived : clockOf(row.arrived_at, tz);
+    let left = has("left") ? fields.left : clockOf(row.left_at, tz);
+    if (status === "on_site") left = ""; // still there: no time left yet
+    if (status === "done" && (left ?? "").trim() === "") return { ok: false, error: "Enter the time you left." };
+    const t = visitTimes(day.day, arrived, left, tz);
+    if (!t.ok) return t;
+    if (t.left_at !== null && Date.parse(t.left_at) > nowMs + 5 * 60_000) return { ok: false, error: "Time left can't be in the future." };
+    if (day.day !== row.work_date) patch.work_date = day.day;
+    if (t.arrived_at !== row.arrived_at) patch.arrived_at = t.arrived_at;
+    if (status === "done" && t.left_at !== row.left_at) patch.left_at = t.left_at;
+  }
+
+  if (status === "done") {
+    const missing = missingForDone({
+      sqft: patch.sqft !== undefined ? patch.sqft : row.sqft,
+      asked_to_leave: patch.asked_to_leave !== undefined ? patch.asked_to_leave : row.asked_to_leave,
+    });
+    if (missing.length) return { ok: false, error: needMsg(missing) };
+  }
+
+  if (Object.keys(patch).length === 0) return { ok: false, error: "Nothing to update." };
+  return { ok: true, patch };
+}
+
+// ---------- Half-month billing periods ----------
+
+export type Period = { from: string; to: string };
+
+const lastDayOf = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The half-month a day falls in: the 1st-15th, or the 16th-end of month. */
+export function periodOf(day: string): Period {
+  const [y, m, d] = day.split("-").map(Number);
+  const ym = `${y}-${pad(m)}`;
+  return d <= 15 ? { from: `${ym}-01`, to: `${ym}-15` } : { from: `${ym}-16`, to: `${ym}-${pad(lastDayOf(y, m))}` };
+}
+
+/** The half-month before (-1) or after (+1). */
+export function shiftPeriod(p: Period, delta: number): Period {
+  let [y, m, d] = p.from.split("-").map(Number);
+  let half = d === 1 ? 0 : 1;
+  let steps = delta;
+  while (steps !== 0) {
+    if (steps > 0) {
+      if (half === 0) half = 1;
+      else {
+        half = 0;
+        m += 1;
+        if (m > 12) {
+          m = 1;
+          y += 1;
+        }
+      }
+      steps--;
+    } else {
+      if (half === 1) half = 0;
+      else {
+        half = 1;
+        m -= 1;
+        if (m < 1) {
+          m = 12;
+          y -= 1;
+        }
+      }
+      steps++;
+    }
+  }
+  return periodOf(`${y}-${pad(m)}-${half === 0 ? "01" : "16"}`);
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "Feb 1-15, 2026" / "Feb 16-28, 2026". Custom ranges: "Jan 30 - Feb 3, 2026". */
+export function periodLabel(p: Period): string {
+  const [y1, m1, d1] = p.from.split("-").map(Number);
+  const [y2, m2, d2] = p.to.split("-").map(Number);
+  if (y1 === y2 && m1 === m2) return `${MONTHS[m1 - 1]} ${d1}–${d2}, ${y1}`;
+  if (y1 === y2) return `${MONTHS[m1 - 1]} ${d1} – ${MONTHS[m2 - 1]} ${d2}, ${y1}`;
+  return `${MONTHS[m1 - 1]} ${d1}, ${y1} – ${MONTHS[m2 - 1]} ${d2}, ${y2}`;
+}
+
+export const inPeriod = (day: string, p: Period) => day >= p.from && day <= p.to;
+
+/** "Feb 3" for a YYYY-MM-DD day. */
+export function fmtDay(day: string): string {
+  const [, m, d] = day.split("-").map(Number);
+  return `${MONTHS[m - 1]} ${d}`;
+}
+
+// ---------- Same property twice ----------
+
+const SUFFIX: Record<string, string> = {
+  street: "st",
+  avenue: "ave",
+  av: "ave",
+  road: "rd",
+  drive: "dr",
+  lane: "ln",
+  boulevard: "blvd",
+  court: "ct",
+  place: "pl",
+  circle: "cir",
+  trail: "trl",
+  parkway: "pkwy",
+  highway: "hwy",
+  north: "n",
+  south: "s",
+  east: "e",
+  west: "w",
+};
+
+/** "123 N. Main Street, Bozeman" and "123 n main st" match. Drops a trailing city / state / zip. */
+export function addressKey(address: string): string {
+  const first = address.split(",")[0];
+  return first
+    .toLowerCase()
+    .replace(/[.#']/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .map((w) => SUFFIX[w] ?? w)
+    .join(" ");
+}
+
+/** Other visits to the same property in the same half-month (so the crew don't clear it twice, or bill it twice). */
+export function sameProperty(address: string, day: string, rows: Sidewalk[], exceptId: number | null = null): Sidewalk[] {
+  const key = addressKey(address);
+  if (!key) return [];
+  const p = periodOf(day);
+  return rows.filter((r) => r.id !== exceptId && inPeriod(r.work_date, p) && addressKey(r.address) === key);
+}
+
+// ---------- Report ----------
+
+export type SidewalkTotals = { properties: number; sqft: number; minutes: number; askedToLeave: number };
+
+/** Finished visits only. */
+export function totals(rows: Sidewalk[]): SidewalkTotals {
+  const done = rows.filter((r) => r.status === "done");
+  return {
+    properties: done.length,
+    sqft: done.reduce((n, r) => n + (r.sqft ?? 0), 0),
+    minutes: done.reduce((n, r) => n + (minutesOnSite(r) ?? 0), 0),
+    askedToLeave: done.filter((r) => r.asked_to_leave === true).length,
+  };
+}
+
+/** Oldest first, by date of removal then arrival. */
+export function sortForReport(rows: Sidewalk[]): Sidewalk[] {
+  return [...rows].sort((a, b) => a.work_date.localeCompare(b.work_date) || (a.arrived_at ?? "").localeCompare(b.arrived_at ?? "") || a.id - b.id);
+}
+
+function csvCell(v: string | number | null | undefined): string {
+  const s = v === null || v === undefined ? "" : String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function clock12(isoStr: string | null, tz: string): string {
+  if (!isoStr) return "";
+  return new Date(isoStr).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+}
+
+/** The same columns as the old Google Form's response sheet, plus minutes on site and who did it. */
+export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
+  const head = [
+    "Address of Property",
+    "Date of Removal",
+    "Time Arrived",
+    "Time Left",
+    "Minutes on Site",
+    "Square Footage of Sidewalk Cleared",
+    "Asked to Leave by Owner",
+    "Other Notes",
+    "Done By",
+  ];
+  const lines = [head.map(csvCell).join(",")];
+  const done = sortForReport(rows.filter((r) => r.status === "done"));
+  for (const r of done) {
+    lines.push(
+      [
+        csvSafe(r.address),
+        r.work_date,
+        clock12(r.arrived_at, tz),
+        clock12(r.left_at, tz),
+        minutesOnSite(r),
+        r.sqft,
+        r.asked_to_leave === null ? "" : r.asked_to_leave ? "Yes" : "No",
+        csvSafe(r.notes),
+        csvSafe(r.done_by_name || r.created_by_name),
+      ]
+        .map(csvCell)
+        .join(","),
+    );
+  }
+  const t = totals(done);
+  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} properties`, ""].map(csvCell).join(","));
+  return lines.join("\r\n") + "\r\n";
+}

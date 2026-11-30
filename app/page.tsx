@@ -8,6 +8,7 @@ import ProjectsTab from "./ProjectsTab";
 import GraffitiTab from "./graffiti/GraffitiTab";
 import JobsTab from "./jobs/JobsTab";
 import SnowTab from "./snow/SnowTab";
+import SidewalksTab from "./sidewalks/SidewalksTab";
 import PokerTab, { PokerContent, normalizePoker } from "./poker/PokerTab";
 import { normalizeProjects, Project } from "@/lib/projects";
 import { readUrl, writeUrl } from "@/lib/urlState";
@@ -22,7 +23,7 @@ const seasonLabels: Record<string, string> = {
   summer: "Summer theme",
 };
 
-const baseTabs = ["Home", "Projects", "Graffiti", "Work orders", "Lawn care", "Other jobs", "Snow removal", "Food", "Poker", "About", "Contact"] as const;
+const baseTabs = ["Home", "Projects", "Graffiti", "Work orders", "Lawn care", "Other jobs", "Snow removal", "Sidewalks", "Food", "Poker", "About", "Contact"] as const;
 type Tab = (typeof baseTabs)[number] | "Admin";
 
 // Nav groups. The top bar shows Home · Work · Personal · Admin; a group with
@@ -31,7 +32,7 @@ type Tab = (typeof baseTabs)[number] | "Admin";
 type GroupId = "work" | "personal";
 type TabGroup = { id: GroupId; label: "Work" | "Personal"; tabs: readonly Tab[] };
 const tabGroups: readonly TabGroup[] = [
-  { id: "work", label: "Work", tabs: ["Graffiti", "Work orders", "Lawn care", "Other jobs", "Snow removal"] },
+  { id: "work", label: "Work", tabs: ["Graffiti", "Work orders", "Lawn care", "Other jobs", "Snow removal", "Sidewalks"] },
   { id: "personal", label: "Personal", tabs: ["Projects", "Food", "Poker", "About", "Contact"] },
 ];
 const groupOf = (tab: Tab) => tabGroups.find((g) => g.tabs.includes(tab)) ?? null;
@@ -107,7 +108,7 @@ type TabContentData = {
   contact: ContactContent;
 };
 
-type EditableTab = "home" | "projects" | "graffiti" | "workorders" | "lawn" | "otherjobs" | "snow" | "food" | "poker" | "about" | "contact";
+type EditableTab = "home" | "projects" | "graffiti" | "workorders" | "lawn" | "otherjobs" | "snow" | "sidewalks" | "food" | "poker" | "about" | "contact";
 
 // Which nav tab corresponds to each permission key, in display order —
 // used to build the visible tab list for a given identity (real or
@@ -120,6 +121,7 @@ const tabLabelForKey: Record<EditableTab, Tab> = {
   lawn: "Lawn care",
   otherjobs: "Other jobs",
   snow: "Snow removal",
+  sidewalks: "Sidewalks",
   food: "Food",
   poker: "Poker",
   about: "About",
@@ -388,7 +390,7 @@ function ContactTab({
   );
 }
 
-const editableTabKeys = ["home", "projects", "graffiti", "workorders", "lawn", "otherjobs", "snow", "food", "poker", "about", "contact"] as const;
+const editableTabKeys = ["home", "projects", "graffiti", "workorders", "lawn", "otherjobs", "snow", "sidewalks", "food", "poker", "about", "contact"] as const;
 // What the Admin tab can switch on per user: every tab, plus "invoice" (the invoice + prices for the job tabs that person has).
 const permissionKeys = [...editableTabKeys, "invoice"] as const;
 const permissionLabel: Record<(typeof permissionKeys)[number], string> = {
@@ -399,6 +401,7 @@ const permissionLabel: Record<(typeof permissionKeys)[number], string> = {
   lawn: "lawn care",
   otherjobs: "other jobs",
   snow: "snow removal",
+  sidewalks: "delinquent sidewalks",
   food: "food",
   poker: "poker night",
   about: "about",
@@ -698,6 +701,13 @@ function Icon({ name }: { name: Tab | "Work" | "Personal" }) {
           <path d="M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5" />
         </svg>
       );
+    case "Sidewalks":
+      return (
+        <svg {...common}>
+          <path d="M3 18h18M5 18l2-12M19 18 17 6M7 6h10" />
+          <path d="M11 9.5v2M13 9.5v2M10.5 14.5v1.5M13.5 14.5v1.5" />
+        </svg>
+      );
     case "Food":
       return (
         <svg {...common}>
@@ -963,7 +973,7 @@ export default function HomePage() {
   for (const t of tabs) if (!placed.has(t)) navItems.push({ kind: "tab", tab: t });
   const activeGroup = navItems.find((i): i is Extract<NavItem, { kind: "group" }> => i.kind === "group" && i.visible.includes(active)) ?? null;
 
-  // Crew accounts never see the hub. Someone who has the graffiti (or snow removal) tab but none of the real
+  // Crew accounts never see the hub. Someone who has the graffiti (or snow removal, or sidewalks) tab but none of the real
   // hub tabs (home/projects/food; About and Contact are just the new-account defaults) goes
   // straight to /crew. Also: /crew leaves a one-time flag when it shows its sign-in, so if the
   // sign-in lands here instead of back on /crew, we send the person back there.
@@ -971,7 +981,7 @@ export default function HomePage() {
   const crewOnly =
     !preview &&
     realMeta.owner !== true &&
-    (realMeta.tabAdmin?.graffiti === true || realMeta.tabAdmin?.snow === true) &&
+    (realMeta.tabAdmin?.graffiti === true || realMeta.tabAdmin?.snow === true || realMeta.tabAdmin?.sidewalks === true) &&
     // the job tabs live on the main site for now: anyone who has one is not sent to /crew
     !realMeta.tabAdmin?.workorders &&
     !realMeta.tabAdmin?.lawn &&
@@ -995,7 +1005,7 @@ export default function HomePage() {
       window.location.replace("/crew");
     }
   }, [isLoaded, user, crewOnly]);
-  const usesContent = active !== "Admin" && active !== "Graffiti" && active !== "Work orders" && active !== "Lawn care" && active !== "Other jobs" && active !== "Snow removal";
+  const usesContent = active !== "Admin" && active !== "Graffiti" && active !== "Work orders" && active !== "Lawn care" && active !== "Other jobs" && active !== "Snow removal" && active !== "Sidewalks";
 
   // Keep the active tab in sync with what's actually visible: a shared
   // ?tab=admin link does nothing for non-owners (send them Home), and
@@ -1279,6 +1289,7 @@ export default function HomePage() {
           {active === "Lawn care" && canEdit("lawn") && <JobsTab key="lawn" jtype="lawn" isOwner={isOwner} />}
           {active === "Other jobs" && canEdit("otherjobs") && <JobsTab key="otherjobs" jtype="otherjobs" isOwner={isOwner} />}
           {active === "Snow removal" && canEdit("snow") && <SnowTab isOwner={isOwner} />}
+          {active === "Sidewalks" && canEdit("sidewalks") && <SidewalksTab isOwner={isOwner} />}
           {content && active === "Food" && canEdit("food") && (
             <FoodTab data={food} editable={canEdit("food")} onSave={(d) => saveTab("food", d)} />
           )}
