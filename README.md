@@ -319,3 +319,35 @@ not on the map or as "closest". Each route can be edited (name, notes, pin), hav
 **Setup:** nothing to run. The PDFs go in a new private storage bucket, `snow`, that the site creates itself the first time you
 upload a route. The route list is a small file in the same bucket, so there's no new database table. PDFs upload straight from
 your browser to storage, so large ones are fine (45 MB max per PDF; Supabase's free plan caps files at 50 MB).
+
+## Delinquent sidewalks
+
+Replaces the crew's Google Form, "Delinquent Sidewalk Snow Removal Property Completion Form". A **Sidewalks** button on
+`/crew` (and a *Sidewalks* tab under Work on the main site). It asks for the same things as the form: address, date of
+removal, time arrived, time left, square feet cleared, whether the owner asked the crew to leave, and other notes.
+
+**On a phone (the normal way):**
+
+1. **Use GPS** fills in the address (house number + street from OpenStreetMap; check the number, GPS can be a few doors off).
+2. **Arrived** saves it with today's date and the arrival time. A card with a running clock stays at the top.
+3. When finished, type the **square feet**, answer **asked to leave? Yes / No**, add notes, tap **Done – I left** (saves the time left).
+
+**Already finished?** *Type it in like the old form*: date, time arrived, time left, square feet, yes/no, notes. A time left
+earlier than the time arrived is read as crossing midnight.
+
+- **Repeat check:** typing an address that was already logged this half-month shows a warning with who did it and when, so
+  a property isn't cleared (or billed) twice. Matching ignores case, periods and Street/St, North/N, etc.
+- **Fixing mistakes:** List → tap a property → change any field. *Tapped Done by mistake?* puts it back to On site. Anyone on
+  the tab can edit; only whoever logged it (or Isaac) can delete.
+- **Report** (owner, or the sidewalks switch **and** the invoice switch): one half-month at a time (1st–15th, 16th–end, like the
+  form's billing periods), with ◀ ▶ to move between them. Totals for properties, square feet, time on site and asked-to-leave,
+  a table, **Download CSV** (same columns as the form's response sheet, plus minutes on site and who did it, with a total row),
+  and **Print / PDF**. Properties still marked On site are left out and flagged.
+- Times use the time zone in the graffiti Billing settings (America/Denver by default).
+- There is no price on this tab yet; the report gives the square feet to bill from.
+
+**Who sees it:** you, and anyone you tick **delinquent sidewalks** for in the Admin tab. It's its own switch like snow
+removal; the role dropdown doesn't touch it. A sidewalks-only crew account lands on `/crew`.
+
+**Setup (once):** run `supabase/sidewalks.sql` in the Supabase SQL editor (creates the `sidewalk_jobs` table, RLS on, server
+only). Until then the tab says the table isn't set up.

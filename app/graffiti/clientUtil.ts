@@ -165,7 +165,8 @@ async function nearestIntersection(lat: number, lng: number): Promise<string | n
   }
 }
 
-async function nearestStreet(lat: number, lng: number): Promise<string | null> {
+/** "123 Main Street" for a spot (house number when OpenStreetMap has one), or null. Used for property addresses. */
+export async function nearestStreet(lat: number, lng: number): Promise<string | null> {
   const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&lat=${lat}&lon=${lng}`);
   if (!res.ok) return null;
   const a = ((await res.json()) as { address?: Record<string, string> }).address ?? {};
