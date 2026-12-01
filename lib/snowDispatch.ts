@@ -1,0 +1,254 @@
+// Pure logic for Snow dispatch: assigning plow locations to crew and tracking what's done.
+// No database, no Next.js — the API routes, the Snow tab and the tests all share this file, so keep it
+// safe to load in the browser.
+//
+// A dispatch ROUTE is a named group of locations, optionally tied to a route PDF already uploaded in the
+// Snow tab (pdf_route_id). A LOCATION is one spot the crew clears; it belongs to a route, can be assigned
+// to a crew member, and moves todo -> in_progress -> done. The owner assigns (a whole route at once, or a
+// single spot to balance the load); any snow crew can move a status on a spot assigned to them.
+
+export const DISPATCH_STATUSES = ["todo", "in_progress", "done"] as const;
+export type DispatchStatus = (typeof DISPATCH_STATUSES)[number];
+export const STATUS_LABEL: Record<DispatchStatus, string> = { todo: "To do", in_progress: "In progress", done: "Done" };
+
+export const MAX_ROUTE_NAME = 80;
+export const MAX_LOC_NAME = 160;
+export const MAX_NOTES = 500;
+export const MAX_LOCATIONS_PER_ROUTE = 500;
+export const MAX_IMPORT_LINES = 500;
+
+export type DispatchRoute = {
+  id: number;
+  name: string;
+  position: number;
+  pdf_route_id: string | null;
+  created_at: string;
+};
+
+export type DispatchLocation = {
+  id: number;
+  route_id: number;
+  name: string;
+  lat: number | null;
+  lng: number | null;
+  pdf_page: number | null;
+  assigned_to: string | null;
+  assigned_name: string | null;
+  status: DispatchStatus;
+  started_at: string | null;
+  started_by_name: string | null;
+  done_at: string | null;
+  done_by_name: string | null;
+  position: number;
+  notes: string | null;
+  /** Set by the server: true when the location is assigned to the signed-in person. */
+  mine?: boolean;
+};
+
+export type Crew = { id: string; name: string };
+
+type Ok<T> = { ok: true } & T;
+type Fail = { ok: false; error: string };
+
+type Meta = { owner?: boolean; tabAdmin?: Record<string, boolean | undefined> } | null | undefined;
+
+/** Managing dispatch — creating routes, importing and assigning locations — is the owner's job. */
+export function canManageDispatch(meta: Meta): boolean {
+  return !!meta && meta.owner === true;
+}
+
+export function isDispatchStatus(v: unknown): v is DispatchStatus {
+  return typeof v === "string" && (DISPATCH_STATUSES as readonly string[]).includes(v);
+}
+
+// ---------- cleaning ----------
+
+export function cleanRouteName(v: unknown): Ok<{ name: string }> | Fail {
+  const s = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+  if (!s) return { ok: false, error: "Give the route a name, like Route 3 or Downtown." };
+  if (s.length > MAX_ROUTE_NAME) return { ok: false, error: `Keep the route name under ${MAX_ROUTE_NAME} characters.` };
+  return { ok: true, name: s };
+}
+
+export function cleanLocName(v: unknown): Ok<{ name: string }> | Fail {
+  const s = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
+  if (!s) return { ok: false, error: "Give the location a name." };
+  return { ok: true, name: s.slice(0, MAX_LOC_NAME) };
+}
+
+export function cleanNotes(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.trim().slice(0, MAX_NOTES);
+  return s || null;
+}
+
+export function cleanPin(lat: unknown, lng: unknown): Ok<{ lat: number | null; lng: number | null }> | Fail {
+  const blank = (v: unknown) => v === null || v === undefined || v === "";
+  if (blank(lat) && blank(lng)) return { ok: true, lat: null, lng: null };
+  if (blank(lat) || blank(lng)) return { ok: false, error: "That pin isn't valid. Place it again." };
+  const a = Number(lat);
+  const b = Number(lng);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a) > 90 || Math.abs(b) > 180) {
+    return { ok: false, error: "That pin isn't valid. Place it again." };
+  }
+  return { ok: true, lat: Math.round(a * 1e6) / 1e6, lng: Math.round(b * 1e6) / 1e6 };
+}
+
+export function cleanPage(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isInteger(n) && n >= 1 && n <= 2000 ? n : null;
+}
+
+// ---------- import ----------
+
+export type NewLocation = { name: string; pdf_page: number | null };
+
+/**
+ * Turns a pasted list (one location per line, the way the owner reads it off a screenshot) into locations.
+ * Blank lines and a leading list number / bullet are dropped. A trailing "p3" / "#3" / "(page 3)" becomes the
+ * PDF page for that spot. Duplicates (same name, case-insensitive) are kept once.
+ */
+export function parseImportList(text: unknown): Ok<{ locations: NewLocation[] }> | Fail {
+  if (typeof text !== "string") return { ok: false, error: "Nothing to import." };
+  const out: NewLocation[] = [];
+  const seen = new Set<string>();
+  const lines = text.split(/\r?\n/);
+  if (lines.length > MAX_IMPORT_LINES * 2) return { ok: false, error: `That's too many lines at once (limit ${MAX_IMPORT_LINES}).` };
+  for (const raw of lines) {
+    let line = raw.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    line = line.replace(/^\s*(?:\d{1,3}[.)]|[-*•·▪◦])\s+/, ""); // list number or bullet
+    let page: number | null = null;
+    const pageM = line.match(/[\s(]*(?:#|p(?:g|age)?\.?\s*)(\d{1,4})\)?\s*$/i);
+    if (pageM) {
+      const p = cleanPage(pageM[1]);
+      if (p !== null) {
+        page = p;
+        line = line.slice(0, pageM.index).trim().replace(/[-–—,|]\s*$/, "").trim();
+      }
+    }
+    const name = cleanLocName(line);
+    if (!name.ok) continue;
+    const key = name.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ name: name.name, pdf_page: page });
+    if (out.length >= MAX_LOCATIONS_PER_ROUTE) break;
+  }
+  if (out.length === 0) return { ok: false, error: "No locations found. Put one location on each line." };
+  return { ok: true, locations: out };
+}
+
+/** Loose key for matching a location name to a PDF stop title ("Tinworks Art" ~ "tinworks art"). */
+export function matchKey(s: string): string {
+  return s
+    .toLowerCase()
+    .split("·")
+    .pop()!
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** For locations with no page yet, fill pdf_page from a PDF route's stops when the names match. */
+export function matchPages<T extends { name: string; pdf_page: number | null }>(locations: T[], stops: { page: number; title: string }[]): T[] {
+  const byKey = new Map<string, number>();
+  for (const st of stops) {
+    const k = matchKey(st.title);
+    if (k && !byKey.has(k)) byKey.set(k, st.page);
+  }
+  return locations.map((l) => (l.pdf_page === null && byKey.has(matchKey(l.name)) ? { ...l, pdf_page: byKey.get(matchKey(l.name))! } : l));
+}
+
+// ---------- status transitions ----------
+
+export type StatusAction = "start" | "finish" | "reopen" | "reset";
+
+export type StatusPatch = {
+  status: DispatchStatus;
+  started_at?: string | null;
+  started_by_name?: string | null;
+  done_at?: string | null;
+  done_by_name?: string | null;
+};
+
+/**
+ * What a status button does to a location, given who tapped it and when.
+ *   start  : todo/done -> in_progress, stamps who started and when (keeps an existing start time)
+ *   finish : -> done, stamps who finished and when; also stamps a start if it never had one
+ *   reopen : done -> in_progress (clears the done stamp)
+ *   reset  : anything -> todo (clears both stamps)
+ */
+export function applyStatus(cur: DispatchLocation, action: StatusAction, who: string, nowIso: string): Ok<{ patch: StatusPatch }> | Fail {
+  switch (action) {
+    case "start":
+      if (cur.status === "in_progress") return { ok: false, error: "Already in progress." };
+      return { ok: true, patch: { status: "in_progress", started_at: cur.started_at ?? nowIso, started_by_name: cur.started_by_name ?? who, done_at: null, done_by_name: null } };
+    case "finish":
+      if (cur.status === "done") return { ok: false, error: "Already done." };
+      return {
+        ok: true,
+        patch: { status: "done", started_at: cur.started_at ?? nowIso, started_by_name: cur.started_by_name ?? who, done_at: nowIso, done_by_name: who },
+      };
+    case "reopen":
+      if (cur.status !== "done") return { ok: false, error: "This spot isn't done." };
+      return { ok: true, patch: { status: "in_progress", done_at: null, done_by_name: null } };
+    case "reset":
+      if (cur.status === "todo") return { ok: false, error: "Already to do." };
+      return { ok: true, patch: { status: "todo", started_at: null, started_by_name: null, done_at: null, done_by_name: null } };
+    default:
+      return { ok: false, error: "Unknown action." };
+  }
+}
+
+// ---------- assignment ----------
+
+/** Round-robin a route's locations across the given crew, in position order, to even out the load. */
+export function balanceAssignments(locations: DispatchLocation[], crew: Crew[]): Map<number, Crew> {
+  const out = new Map<number, Crew>();
+  if (crew.length === 0) return out;
+  const ordered = [...locations].sort((a, b) => a.position - b.position || a.id - b.id);
+  ordered.forEach((loc, i) => out.set(loc.id, crew[i % crew.length]));
+  return out;
+}
+
+// ---------- progress ----------
+
+export type Progress = { total: number; todo: number; in_progress: number; done: number; pct: number };
+
+export function progressOf(locations: DispatchLocation[]): Progress {
+  const total = locations.length;
+  let todo = 0;
+  let inProg = 0;
+  let done = 0;
+  for (const l of locations) {
+    if (l.status === "done") done++;
+    else if (l.status === "in_progress") inProg++;
+    else todo++;
+  }
+  return { total, todo, in_progress: inProg, done, pct: total ? Math.round((done / total) * 100) : 0 };
+}
+
+/** Count of locations assigned to each crew id (for the "who has how many" readout). */
+export function loadByCrew(locations: DispatchLocation[]): Map<string, Progress> {
+  const by = new Map<string, DispatchLocation[]>();
+  for (const l of locations) {
+    if (!l.assigned_to) continue;
+    (by.get(l.assigned_to) ?? by.set(l.assigned_to, []).get(l.assigned_to)!).push(l);
+  }
+  const out = new Map<string, Progress>();
+  by.forEach((ls, id) => out.set(id, progressOf(ls)));
+  return out;
+}
+
+const statusOrder: Record<DispatchStatus, number> = { in_progress: 0, todo: 1, done: 2 };
+
+/** Crew order: in progress first, then to do, then done; each by position. */
+export function sortForCrew(locations: DispatchLocation[]): DispatchLocation[] {
+  return [...locations].sort((a, b) => statusOrder[a.status] - statusOrder[b.status] || a.position - b.position || a.id - b.id);
+}
+
+export function sortByPosition<T extends { position: number; id: number }>(rows: T[]): T[] {
+  return [...rows].sort((a, b) => a.position - b.position || a.id - b.id);
+}

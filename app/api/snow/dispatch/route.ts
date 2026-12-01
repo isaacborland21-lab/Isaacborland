@@ -1,0 +1,60 @@
+import { NextResponse } from "next/server";
+import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
+import { fail, isResponse } from "@/lib/graffitiServer";
+import { ROUTE_ID_RE } from "@/lib/snow";
+import { cleanRouteName } from "@/lib/snowDispatch";
+import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, noStore, requireDispatch, toLocation, toRoute } from "@/lib/snowDispatchServer";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
+
+/** The dispatch board. Owner: every route + location, plus the crew list for assigning. Crew: only the spots assigned to them. */
+export async function GET() {
+  const who = await requireDispatch();
+  if (isResponse(who)) return who;
+  const db = getSupabaseAdmin();
+
+  const [routesRes, locsRes] = await Promise.all([
+    db.from("snow_dispatch_routes").select(ROUTE_COLS).order("position", { ascending: true }).order("id", { ascending: true }),
+    db.from("snow_dispatch_locations").select(LOC_COLS).order("position", { ascending: true }).order("id", { ascending: true }),
+  ]);
+  if (routesRes.error) return dbError(routesRes.error.message);
+  if (locsRes.error) return dbError(locsRes.error.message);
+
+  const allLocs = (locsRes.data ?? []).map((r) => toLocation(r, who.userId));
+  const allRoutes = (routesRes.data ?? []).map(toRoute);
+
+  if (who.owner) {
+    const crew = await loadCrew();
+    return NextResponse.json({ routes: allRoutes, locations: allLocs, crew, owner: true, canManage: true }, { headers: noStore });
+  }
+  const mine = allLocs.filter((l) => l.assigned_to === who.userId);
+  const routeIds = new Set(mine.map((l) => l.route_id));
+  return NextResponse.json({ routes: allRoutes.filter((r) => routeIds.has(r.id)), locations: mine, crew: [], owner: false, canManage: false }, { headers: noStore });
+}
+
+/** Owner: create a dispatch route (a named group of locations), optionally tied to a route PDF. */
+export async function POST(request: Request) {
+  const who = await requireDispatch(true);
+  if (isResponse(who)) return who;
+
+  let body: { name?: unknown; pdf_route_id?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return fail("Invalid request.", 400);
+  }
+  const name = cleanRouteName(body.name);
+  if (!name.ok) return fail(name.error, 400);
+  const pdfRouteId = typeof body.pdf_route_id === "string" && ROUTE_ID_RE.test(body.pdf_route_id) ? body.pdf_route_id : null;
+
+  const db = getSupabaseAdmin();
+  const last = await db.from("snow_dispatch_routes").select("position").order("position", { ascending: false }).limit(1);
+  if (last.error) return dbError(last.error.message);
+  const position = (last.data?.[0]?.position ?? -1) + 1;
+
+  const ins = await db.from("snow_dispatch_routes").insert({ name: name.name, pdf_route_id: pdfRouteId, position }).select(ROUTE_COLS).single();
+  if (ins.error) return dbError(ins.error.message);
+  return NextResponse.json({ route: toRoute(ins.data) }, { headers: noStore });
+}
