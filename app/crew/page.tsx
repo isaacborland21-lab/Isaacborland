@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { SignIn, SignOutButton, UserButton, useUser } from "@clerk/nextjs";
 import AliveBackground from "../AliveBackground";
+import { clerkAppearance } from "@/lib/clerkAppearance";
 import GraffitiTab from "../graffiti/GraffitiTab";
 import JobsTab from "../jobs/JobsTab";
 import SnowTab from "../snow/SnowTab";
@@ -24,23 +25,6 @@ const KIND_KEY = "crew_kind";
 const mono = "'IBM Plex Mono', monospace";
 const sans = "'IBM Plex Sans', sans-serif";
 
-const clerkAppearance = {
-  variables: {
-    colorPrimary: "#e8703a",
-    colorBackground: "var(--surface)",
-    colorText: "var(--text)",
-    colorTextSecondary: "var(--text-dim)",
-    colorInputBackground: "var(--bg)",
-    colorInputText: "var(--text)",
-    borderRadius: "6px",
-    fontFamily: sans,
-  },
-  elements: {
-    card: { border: "1px solid var(--surface-border)", boxShadow: "none" },
-    headerTitle: { fontFamily: mono },
-    footer: { display: "none" },
-  },
-};
 
 const wrap = {
   minHeight: "100vh",
@@ -112,7 +96,7 @@ export default function CrewPage() {
             <p style={{ fontFamily: mono, fontSize: 13, color: "var(--text-dim)", margin: "0 0 16px" }}>isaacborland.com</p>
             <h1 style={{ fontFamily: mono, fontWeight: 600, fontSize: 26, lineHeight: 1.3, margin: "0 0 12px" }}>Crew login</h1>
             <p style={{ fontFamily: sans, fontSize: 14, lineHeight: 1.6, color: "var(--text-dim)", margin: 0 }}>
-              Graffiti removal tracker. Invite-only.
+              Graffiti, work orders, lawn care, snow removal and sidewalks. Invite-only.
             </p>
           </div>
           <SignIn routing="hash" forceRedirectUrl="/crew" appearance={clerkAppearance} />
