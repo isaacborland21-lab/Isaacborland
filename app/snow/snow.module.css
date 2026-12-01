@@ -340,3 +340,50 @@
 @media (prefers-reduced-motion: reduce) {
   .progress div { transition: none; }
 }
+
+/* ---------- Snow dispatch (assignment + completion) ---------- */
+.summary { display: grid; gap: 6px; margin: 2px 0 6px; }
+.summaryTop { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.progNums { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.progSub { color: var(--text-dim); font-size: 13px; }
+
+.bar { position: relative; display: flex; height: 10px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--text) 12%, transparent); }
+.barDone { background: #3fb06a; }
+.barProg { background: #e3a73a; }
+.bar span { display: block; height: 100%; }
+
+.routeGroup { margin-top: 10px; }
+.routeGroupHead { font-weight: 600; font-size: 14px; margin-bottom: 6px; color: var(--text-dim); }
+
+.locRow { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--surface-border); }
+.locRow:first-child { border-top: 0; }
+.locDone .locName { color: var(--text-dim); text-decoration: line-through; }
+.locMain { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.locName { overflow-wrap: anywhere; }
+.locMeta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-dim); }
+.locWho { font-variant-numeric: tabular-nums; }
+.locDist { font-variant-numeric: tabular-nums; }
+.locBtns { display: flex; gap: 6px; flex-wrap: wrap; }
+.locBtns button { min-height: 44px; padding: 8px 14px; flex: 1 1 auto; }
+
+.stChip { font-size: 11.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; }
+.stTodo { color: var(--text-dim); border-color: var(--surface-border); }
+.stProg { color: #e3a73a; border-color: color-mix(in srgb, #e3a73a 50%, transparent); background: color-mix(in srgb, #e3a73a 12%, transparent); }
+.stDone { color: #3fb06a; border-color: color-mix(in srgb, #3fb06a 50%, transparent); background: color-mix(in srgb, #3fb06a 12%, transparent); }
+
+.crewLoad { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.crewPill { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--surface-border); font-variant-numeric: tabular-nums; }
+
+.routeCardHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.routeCardName { background: none; border: 0; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; min-width: 0; }
+.routeCardName:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.assignRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.assignRow select { flex: 1 1 160px; min-height: 48px; }
+.assignRow button { min-height: 48px; }
+
+.locList { margin-top: 10px; display: grid; gap: 2px; }
+.ownerLoc { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid var(--surface-border); }
+.ownerLocTop { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.ownerLocBtns { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ownerLocBtns select { flex: 1 1 140px; min-height: 44px; }

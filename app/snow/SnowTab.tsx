@@ -8,6 +8,7 @@ import { SnowRoute, SnowStop, closestRoute, distanceTo, fmtDistance, metersBetwe
 import { cacheDrop, cacheIds, errMsg, getRouteBytes } from "./pdf";
 import RouteViewer, { Jump } from "./RouteViewer";
 import ManageRoutes, { Here, LatLng } from "./ManageRoutes";
+import Dispatch from "./Dispatch";
 
 // Snow removal: the crew's phone shows where they are on a live map, which route is closest, and the
 // route itself (a PDF of Google Maps screenshots with the roads and sidewalks we plow drawn in red).
@@ -226,6 +227,8 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
           {gpsChip.text}
         </span>
       </div>
+
+      <Dispatch isOwner={owner} here={here} pdfRoutes={sorted} onOpenMap={goTo} />
 
       {offlineList && <p className={g.note}>No signal. Showing the routes saved on this phone.</p>}
       {listErr && (
