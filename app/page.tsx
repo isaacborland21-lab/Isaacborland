@@ -14,6 +14,7 @@ import { normalizeProjects, Project } from "@/lib/projects";
 import { readUrl, writeUrl } from "@/lib/urlState";
 import { ROLES, ROLE_LABEL, Role, applyRole, isRole, roleOf } from "@/lib/roles";
 import AliveBackground from "./AliveBackground";
+import InviteCard from "./admin/InviteCard";
 import { DEFAULT_PLAN } from "./foodDefaults";
 
 const seasonLabels: Record<string, string> = {
@@ -565,6 +566,8 @@ function AdminTab({
           </button>
         )}
       </div>
+
+      <InviteCard />
 
       <p style={{ fontFamily: sans, fontSize: 13, color: "var(--text-dim)", margin: "0 0 16px 0", borderTop: "1px solid var(--surface-border)", paddingTop: 16 }}>
         Pick a role to set a person&apos;s job access in one step, or tick individual tabs to fine-tune. A role only changes Graffiti, Work orders, Lawn care, Other jobs and Invoice; their other tabs stay as they are.
