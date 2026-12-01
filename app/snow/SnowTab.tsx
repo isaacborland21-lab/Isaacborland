@@ -228,7 +228,7 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
         </span>
       </div>
 
-      <Dispatch isOwner={owner} here={here} pdfRoutes={sorted} onOpenMap={goTo} />
+      <Dispatch isOwner={owner} here={here} pdfRoutes={sorted} onOpenMap={goTo} active={active} />
 
       {offlineList && <p className={g.note}>No signal. Showing the routes saved on this phone.</p>}
       {listErr && (

@@ -387,3 +387,5 @@
 .ownerLocTop { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .ownerLocBtns { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .ownerLocBtns select { flex: 1 1 140px; min-height: 44px; }
+
+.headActions { display: flex; align-items: center; gap: 12px; }

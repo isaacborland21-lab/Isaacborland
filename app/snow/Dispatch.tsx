@@ -28,7 +28,19 @@ type OpenMap = (pdfRouteId: string, page: number | null) => void;
 
 const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
 
-export default function Dispatch({ isOwner, here, pdfRoutes, onOpenMap }: { isOwner: boolean; here: Here; pdfRoutes: SnowRoute[]; onOpenMap: OpenMap }) {
+export default function Dispatch({
+  isOwner,
+  here,
+  pdfRoutes,
+  onOpenMap,
+  active = true,
+}: {
+  isOwner: boolean;
+  here: Here;
+  pdfRoutes: SnowRoute[];
+  onOpenMap: OpenMap;
+  active?: boolean;
+}) {
   const [board, setBoard] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -50,11 +62,32 @@ export default function Dispatch({ isOwner, here, pdfRoutes, onOpenMap }: { isOw
     }
   }, []);
 
+  // Load when the tab opens, then keep the board fresh: poll every 15s while it's on screen and refresh the
+  // moment the phone comes back to the foreground. Without this the board shows whatever it loaded once, so a
+  // crew member's Start/Done wouldn't appear on the owner's screen (or another crew phone) until a full reload.
   useEffect(() => {
-    if (loadedOnce.current) return;
-    loadedOnce.current = true;
-    void load();
-  }, [load]);
+    if (!active) return;
+    let alive = true;
+    const refresh = () => {
+      if (alive && (typeof document === "undefined" || document.visibilityState !== "hidden")) void load();
+    };
+    if (!loadedOnce.current) {
+      loadedOnce.current = true;
+      void load();
+    } else {
+      refresh();
+    }
+    const iv = window.setInterval(refresh, 15000);
+    const onVis = () => document.visibilityState === "visible" && refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      alive = false;
+      window.clearInterval(iv);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [active, load]);
 
   // the owner can collapse the board; crew always see their list
   const owner = board?.owner ?? isOwner;
@@ -80,16 +113,21 @@ export default function Dispatch({ isOwner, here, pdfRoutes, onOpenMap }: { isOw
   if (!board) return isOwner ? <p className={g.empty}>Loading the snow list…</p> : null;
 
   if (!owner) {
-    return <CrewList board={board} here={here} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} toast={toast} />;
+    return <CrewList board={board} here={here} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />;
   }
 
   return (
     <div className={s.section} data-testid="dispatch-board">
       <div className={s.sectionHead}>
         <h3>Dispatch board</h3>
-        <button type="button" className={g.linkbtn} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          {open ? "Hide" : "Show"}
-        </button>
+        <span className={s.headActions}>
+          <button type="button" className={g.linkbtn} onClick={() => void load()} data-testid="dispatch-refresh">
+            Refresh
+          </button>
+          <button type="button" className={g.linkbtn} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+            {open ? "Hide" : "Show"}
+          </button>
+        </span>
       </div>
       <BoardSummary board={board} />
       {open && <OwnerBoard board={board} pdfRoutes={pdfRoutes} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />}
@@ -116,6 +154,7 @@ function CrewList({
   onPatch,
   say,
   toast,
+  onRefresh,
 }: {
   board: Board;
   here: Here;
@@ -123,6 +162,7 @@ function CrewList({
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
   toast: string | null;
+  onRefresh: () => void;
 }) {
   const pdfOf = useMemo(() => new Map(board.routes.map((r) => [r.id, r.pdf_route_id])), [board.routes]);
   const routeName = useMemo(() => new Map(board.routes.map((r) => [r.id, r.name])), [board.routes]);
@@ -141,8 +181,13 @@ function CrewList({
     <div className={s.section} data-testid="dispatch-mine">
       <div className={s.sectionHead}>
         <h3>My snow list</h3>
-        <span className={s.progNums} data-testid="dispatch-mine-prog">
-          {prog.done}/{prog.total} done
+        <span className={s.headActions}>
+          <button type="button" className={g.linkbtn} onClick={onRefresh} data-testid="dispatch-refresh">
+            Refresh
+          </button>
+          <span className={s.progNums} data-testid="dispatch-mine-prog">
+            {prog.done}/{prog.total} done
+          </span>
         </span>
       </div>
       <ProgressBar p={prog} />
