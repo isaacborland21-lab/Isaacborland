@@ -1,7 +1,6 @@
-import { auth, clerkClient } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
-import { PublicMetadata } from "@/lib/supabaseAdmin";
-import { Db, displayName, fail, loadSettings } from "@/lib/graffitiServer";
+import { currentUser } from "@/lib/currentUser";
+import { Db, fail, loadSettings } from "@/lib/graffitiServer";
 import { Sidewalk, canReportSidewalks, canUseSidewalks } from "@/lib/sidewalks";
 
 // Server-only helpers for the Delinquent sidewalks API routes. Never import from a client component.
@@ -13,13 +12,12 @@ export type SidewalkWho = { userId: string; owner: boolean; name: string; /** ma
 
 /** Signed in AND allowed on the Delinquent sidewalks tab (the owner, or the "sidewalks" switch in Admin). */
 export async function requireSidewalks(): Promise<SidewalkWho | NextResponse> {
-  const { userId } = auth();
-  if (!userId) return fail("Not signed in.", 401);
-  const client = await clerkClient();
-  const user = await client.users.getUser(userId);
-  const meta = user.publicMetadata as PublicMetadata;
+  // From the session token (see lib/currentUser.ts), not a Clerk lookup per request.
+  const me = await currentUser();
+  if (!me) return fail("Not signed in.", 401);
+  const meta = me.meta;
   if (!canUseSidewalks(meta)) return fail("Not permitted to use the sidewalks tab.", 403);
-  return { userId, owner: meta.owner === true, name: displayName(user), canReport: canReportSidewalks(meta) };
+  return { userId: me.userId, owner: meta.owner === true, name: me.name, canReport: canReportSidewalks(meta) };
 }
 
 /** The time zone saved in the graffiti billing settings (shared by every tracker); America/Denver if unreadable. */

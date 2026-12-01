@@ -7,7 +7,8 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 // its own authenticity via a svix signature inside the route handler.
 // The live client map (/share/map/<token>) is public on purpose: anyone with the private link can view it.
 // Its API only returns finished tags for that link's city, with no crew names, notes, photos or prices.
-const isPublicRoute = createRouteMatcher(["/sign-in(.*)", "/crew(.*)", "/api/webhooks/clerk", "/share/map/(.*)", "/api/share/map/(.*)"]);
+// robots.txt and the home-screen manifest must load without a session (search engines and the phone fetch them signed out).
+const isPublicRoute = createRouteMatcher(["/sign-in(.*)", "/crew(.*)", "/api/webhooks/clerk", "/share/map/(.*)", "/api/share/map/(.*)", "/robots.txt", "/manifest.webmanifest"]);
 
 export default clerkMiddleware((auth, req) => {
   if (!isPublicRoute(req)) {

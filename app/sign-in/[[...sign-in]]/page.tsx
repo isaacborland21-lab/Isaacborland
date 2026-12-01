@@ -1,4 +1,5 @@
 import { SignIn } from "@clerk/nextjs";
+import { clerkAppearance } from "@/lib/clerkAppearance";
 
 const mono = "'IBM Plex Mono', monospace";
 const sans = "'IBM Plex Sans', sans-serif";
@@ -53,26 +54,7 @@ export default function SignInPage() {
       </div>
 
       <SignIn
-        appearance={{
-          variables: {
-            colorPrimary: "#e8703a",
-            colorBackground: "var(--surface)",
-            colorText: "var(--text)",
-            colorTextSecondary: "var(--text-dim)",
-            colorInputBackground: "var(--bg)",
-            colorInputText: "var(--text)",
-            borderRadius: "6px",
-            fontFamily: sans,
-          },
-          elements: {
-            card: {
-              border: "1px solid var(--surface-border)",
-              boxShadow: "none",
-            },
-            headerTitle: { fontFamily: mono },
-            footer: { display: "none" },
-          },
-        }}
+        appearance={clerkAppearance}
       />
 
       <a

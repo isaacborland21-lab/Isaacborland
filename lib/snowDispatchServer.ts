@@ -1,4 +1,5 @@
-import { auth, clerkClient } from "@clerk/nextjs/server";
+import { clerkClient } from "@clerk/nextjs/server";
+import { currentUser } from "@/lib/currentUser";
 import { NextResponse } from "next/server";
 import { PublicMetadata } from "@/lib/supabaseAdmin";
 import { Db, displayName, fail } from "@/lib/graffitiServer";
@@ -15,19 +16,38 @@ export type DispatchWho = { userId: string; owner: boolean; name: string };
 
 /** Signed in AND allowed on the Snow tab. With `manage`, only the owner passes (routes, import, assigning). */
 export async function requireDispatch(manage = false): Promise<DispatchWho | NextResponse> {
-  const { userId } = auth();
-  if (!userId) return fail("Not signed in.", 401);
-  const client = await clerkClient();
-  const user = await client.users.getUser(userId);
-  const meta = user.publicMetadata as PublicMetadata;
+  // From the session token (see lib/currentUser.ts), not a Clerk lookup per request: the board polls every 15s
+  // on every open phone, so a lookup each time would run into Clerk's rate limit on a busy snow day.
+  const me = await currentUser();
+  if (!me) return fail("Not signed in.", 401);
+  const meta = me.meta;
   if (manage ? !canManageDispatch(meta) : !canUseSnow(meta)) {
     return fail(manage ? "Only Isaac can change the dispatch board." : "Not permitted to see the snow list.", 403);
   }
-  return { userId, owner: meta.owner === true, name: displayName(user) };
+  return { userId: me.userId, owner: meta.owner === true, name: me.name };
 }
+
+// The crew list only changes when someone's switches change in Admin, so one lookup a minute (per server
+// instance) is plenty; requests that arrive together share it.
+const CREW_TTL_MS = 60_000;
+let crewCache: { at: number; crew: Crew[] } | null = null;
+let crewInFlight: Promise<Crew[]> | null = null;
 
 /** Everyone who can be given snow locations: the owner and anyone with the snow (or graffiti crew) switch. */
 export async function loadCrew(): Promise<Crew[]> {
+  if (crewCache && Date.now() - crewCache.at < CREW_TTL_MS) return crewCache.crew;
+  if (crewInFlight) return crewInFlight;
+  crewInFlight = fetchCrew();
+  try {
+    const crew = await crewInFlight;
+    crewCache = { at: Date.now(), crew };
+    return crew;
+  } finally {
+    crewInFlight = null;
+  }
+}
+
+async function fetchCrew(): Promise<Crew[]> {
   const client = await clerkClient();
   const list = await client.users.getUserList({ limit: 100 });
   const crew: Crew[] = [];
