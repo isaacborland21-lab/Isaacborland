@@ -151,14 +151,54 @@ export function matchKey(s: string): string {
     .trim();
 }
 
-/** For locations with no page yet, fill pdf_page from a PDF route's stops when the names match. */
-export function matchPages<T extends { name: string; pdf_page: number | null }>(locations: T[], stops: { page: number; title: string }[]): T[] {
-  const byKey = new Map<string, number>();
-  for (const st of stops) {
-    const k = matchKey(st.title);
-    if (k && !byKey.has(k)) byKey.set(k, st.page);
+// Generic words that don't identify a place, so they shouldn't drive a page match. A location like
+// "Tinworks lot" and a page titled "Tinworks Art" should still meet on "tinworks".
+const MATCH_STOPWORDS = new Set([
+  "lot", "lots", "sidewalk", "sidewalks", "driveway", "driveways", "parking", "snow", "route", "storage",
+  "location", "the", "and", "of", "inside", "out", "outside", "public", "community", "center", "centre",
+  "way", "apartments", "apartment", "apt", "apts", "ln", "lane", "st", "ave", "avenue", "rd", "road", "dr",
+  "drive", "blvd", "shop", "hit", "just", "main", "not", "spots", "spot", "park", "place", "square", "pocket",
+  "chair",
+]);
+
+/** The words in a name that actually identify the place: lower-cased, no punctuation, generic words dropped. */
+export function distinctiveTokens(s: string): Set<string> {
+  const out = new Set<string>();
+  for (const t of s.toLowerCase().replace(/[^a-z0-9]+/g, " ").split(" ")) {
+    if (t.length > 1 && !MATCH_STOPWORDS.has(t)) out.add(t);
   }
-  return locations.map((l) => (l.pdf_page === null && byKey.has(matchKey(l.name)) ? { ...l, pdf_page: byKey.get(matchKey(l.name))! } : l));
+  return out;
+}
+
+/** The page whose heading best matches a location name, or null when nothing distinctive lines up. */
+export function matchPageFor(name: string, stops: { page: number; title: string }[]): number | null {
+  const want = distinctiveTokens(name);
+  if (want.size === 0) return null;
+  let bestPage: number | null = null;
+  let bestScore = 0;
+  for (const st of stops) {
+    const have = distinctiveTokens(st.title);
+    let score = 0;
+    for (const t of want) if (have.has(t)) score++;
+    if (score > bestScore || (score === bestScore && score > 0 && bestPage !== null && st.page < bestPage)) {
+      bestScore = score;
+      bestPage = st.page;
+    }
+  }
+  return bestScore > 0 ? bestPage : null;
+}
+
+/** Fill each location's pdf_page from a PDF route's stops by name. `overwrite` replaces pages already set. */
+export function matchPages<T extends { name: string; pdf_page: number | null }>(
+  locations: T[],
+  stops: { page: number; title: string }[],
+  overwrite = false,
+): T[] {
+  return locations.map((l) => {
+    if (l.pdf_page !== null && !overwrite) return l;
+    const page = matchPageFor(l.name, stops);
+    return page !== null ? { ...l, pdf_page: page } : overwrite ? { ...l, pdf_page: null } : l;
+  });
 }
 
 // ---------- status transitions ----------

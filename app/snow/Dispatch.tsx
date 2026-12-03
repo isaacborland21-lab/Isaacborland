@@ -443,6 +443,25 @@ function RouteCard({
   const prog = progressOf(locs);
   const pdf = pdfRoutes.find((r) => r.id === route.pdf_route_id) ?? null;
 
+  const [linking, setLinking] = useState(false);
+
+  async function linkMap(pdfRouteId: string) {
+    setLinking(true);
+    try {
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pdf_route_id: pdfRouteId || null }),
+      });
+      await onReload();
+      say(pdfRouteId ? "Map linked — matching pages filled in." : "Map unlinked.");
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setLinking(false);
+    }
+  }
+
   async function assignAll(crewId: string) {
     setAssigning(true);
     try {
@@ -523,7 +542,31 @@ function RouteCard({
         </span>
       </div>
       <ProgressBar p={prog} />
-      {pdf && <p className={s.pinLine}>Map: {pdf.name}</p>}
+
+      <div className={s.assignRow}>
+        <label className={g.lbl} htmlFor={`disp-map-${route.id}`}>
+          Route map
+        </label>
+        {pdfRoutes.length > 0 ? (
+          <select
+            id={`disp-map-${route.id}`}
+            disabled={linking}
+            value={route.pdf_route_id ?? ""}
+            onChange={(e) => void linkMap(e.target.value)}
+            data-testid="dispatch-link-map"
+          >
+            <option value="">No map</option>
+            {pdfRoutes.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <p className={s.pinLine}>Upload route-map PDFs under “Manage routes” to link one here.</p>
+        )}
+        {pdf && <p className={s.pinLine}>Crews open {pdf.name} from the Map button.</p>}
+      </div>
 
       <div className={s.assignRow}>
         <label className={g.lbl} htmlFor={`disp-assign-${route.id}`}>
@@ -637,6 +680,24 @@ function OwnerLocationRow({
     }
   }
 
+  async function setPage(raw: string) {
+    const page = raw.trim() === "" ? null : Math.max(1, Math.round(Number(raw)));
+    if (page !== null && !Number.isFinite(page)) return;
+    setBusy(true);
+    try {
+      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pdf_page: page }),
+      });
+      onPatch(location);
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove() {
     setBusy(true);
     try {
@@ -653,10 +714,32 @@ function OwnerLocationRow({
       <div className={s.ownerLocTop}>
         <span className={`${s.stChip} ${statusClass[loc.status]}`}>{STATUS_LABEL[loc.status]}</span>
         <span className={s.locName}>{loc.name}</span>
-        {loc.pdf_page && route.pdf_route_id && (
-          <button type="button" className={g.linkbtn} onClick={() => onOpenMap(route.pdf_route_id!, loc.pdf_page)}>
-            p.{loc.pdf_page}
-          </button>
+        {route.pdf_route_id && (
+          <span className={s.ownerLocPage}>
+            <label htmlFor={`disp-page-${loc.id}`}>p.</label>
+            <input
+              id={`disp-page-${loc.id}`}
+              type="number"
+              min={1}
+              inputMode="numeric"
+              disabled={busy}
+              defaultValue={loc.pdf_page ?? ""}
+              key={loc.pdf_page ?? "none"}
+              placeholder="—"
+              aria-label={`Map page for ${loc.name}`}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                if (v === String(loc.pdf_page ?? "")) return;
+                void setPage(v);
+              }}
+              data-testid="dispatch-page-input"
+            />
+            {loc.pdf_page && (
+              <button type="button" className={g.linkbtn} onClick={() => onOpenMap(route.pdf_route_id!, loc.pdf_page)}>
+                open
+              </button>
+            )}
+          </span>
         )}
       </div>
       <div className={s.ownerLocBtns}>
