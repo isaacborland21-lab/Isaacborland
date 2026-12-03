@@ -14,8 +14,13 @@ export const STATUS_LABEL: Record<DispatchStatus, string> = { todo: "To do", in_
 export const MAX_ROUTE_NAME = 80;
 export const MAX_LOC_NAME = 160;
 export const MAX_NOTES = 500;
+export const MAX_ADDRESS = 200;
+export const MAX_PHOTOS_PER_LOCATION = 8;
 export const MAX_LOCATIONS_PER_ROUTE = 500;
 export const MAX_IMPORT_LINES = 500;
+
+/** One owner-added reference photo on a location. `name` is the object in the snow Storage bucket. */
+export type LocationPhoto = { id: number; name: string; position: number; created_at: string };
 
 export type DispatchRoute = {
   id: number;
@@ -41,8 +46,11 @@ export type DispatchLocation = {
   done_by_name: string | null;
   position: number;
   notes: string | null;
+  address: string | null;
   /** Set by the server: true when the location is assigned to the signed-in person. */
   mine?: boolean;
+  /** Owner reference photos (oldest first). Missing = none loaded. */
+  photos?: LocationPhoto[];
 };
 
 export type Crew = { id: string; name: string };
@@ -79,6 +87,12 @@ export function cleanLocName(v: unknown): Ok<{ name: string }> | Fail {
 export function cleanNotes(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const s = v.trim().slice(0, MAX_NOTES);
+  return s || null;
+}
+
+export function cleanAddress(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/\s+/g, " ").trim().slice(0, MAX_ADDRESS);
   return s || null;
 }
 

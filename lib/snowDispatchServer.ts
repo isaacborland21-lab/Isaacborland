@@ -3,14 +3,18 @@ import { currentUser } from "@/lib/currentUser";
 import { NextResponse } from "next/server";
 import { PublicMetadata } from "@/lib/supabaseAdmin";
 import { Db, displayName, fail } from "@/lib/graffitiServer";
-import { Crew, DispatchLocation, DispatchRoute, canManageDispatch } from "@/lib/snowDispatch";
-import { canUseSnow } from "@/lib/snow";
+import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, canManageDispatch } from "@/lib/snowDispatch";
+import { SNOW_BUCKET, canUseSnow } from "@/lib/snow";
 
 // Server-only helpers for the Snow dispatch API routes. Never import from a client component.
 
+// Location reference photos live in the snow Storage bucket (same bucket as the route-map PDFs).
+export const SNOW_PHOTO_BUCKET = SNOW_BUCKET;
+
 export const ROUTE_COLS = "id, name, position, pdf_route_id, created_at";
 export const LOC_COLS =
-  "id, route_id, name, lat, lng, pdf_page, assigned_to, assigned_name, status, started_at, started_by_name, done_at, done_by_name, position, notes";
+  "id, route_id, name, lat, lng, pdf_page, assigned_to, assigned_name, status, started_at, started_by_name, done_at, done_by_name, position, notes, address";
+export const LOC_PHOTO_COLS = "id, location_id, name, position, created_at";
 
 export type DispatchWho = { userId: string; owner: boolean; name: string };
 
@@ -64,7 +68,7 @@ export function toRoute(row: Record<string, unknown>): DispatchRoute {
   return { id: Number(r.id), name: String(r.name), position: Number(r.position ?? 0), pdf_route_id: (r.pdf_route_id as string | null) ?? null, created_at: String(r.created_at) };
 }
 
-export function toLocation(row: Record<string, unknown>, userId: string): DispatchLocation {
+export function toLocation(row: Record<string, unknown>, userId: string, photos: LocationPhoto[] = []): DispatchLocation {
   const r = row as unknown as DispatchLocation;
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   return {
@@ -75,8 +79,33 @@ export function toLocation(row: Record<string, unknown>, userId: string): Dispat
     lng: num(r.lng),
     pdf_page: num(r.pdf_page),
     position: Number(r.position ?? 0),
+    address: (r.address as string | null) ?? null,
     mine: !!r.assigned_to && r.assigned_to === userId,
+    photos,
   };
+}
+
+export function toLocationPhoto(row: Record<string, unknown>): LocationPhoto {
+  return { id: Number(row.id), name: String(row.name), position: Number(row.position ?? 0), created_at: String(row.created_at) };
+}
+
+/** Photos for a set of locations, grouped by location id (oldest first). Empty map when there are none. */
+export async function loadLocationPhotos(db: Db, locationIds: number[]): Promise<Map<number, LocationPhoto[]>> {
+  const byLoc = new Map<number, LocationPhoto[]>();
+  if (locationIds.length === 0) return byLoc;
+  const res = await db
+    .from("snow_dispatch_location_photos")
+    .select(LOC_PHOTO_COLS)
+    .in("location_id", locationIds)
+    .order("position", { ascending: true })
+    .order("id", { ascending: true });
+  if (res.error || !res.data) return byLoc;
+  for (const row of res.data) {
+    const locId = Number((row as Record<string, unknown>).location_id);
+    const list = byLoc.get(locId) ?? byLoc.set(locId, []).get(locId)!;
+    list.push(toLocationPhoto(row as Record<string, unknown>));
+  }
+  return byLoc;
 }
 
 /** A friendlier message when the tables haven't been created yet. */

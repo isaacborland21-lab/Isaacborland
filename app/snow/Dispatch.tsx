@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
-import { apiJson } from "../graffiti/clientUtil";
+import { apiJson, geocodeAddress, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
 import { SnowRoute, fmtDistance, metersBetween } from "@/lib/snow";
 import {
   Crew,
   DispatchLocation,
   DispatchRoute,
   DispatchStatus,
+  LocationPhoto,
+  MAX_PHOTOS_PER_LOCATION,
   Progress,
   STATUS_LABEL,
   progressOf,
@@ -27,6 +29,12 @@ type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Cre
 type OpenMap = (pdfRouteId: string, page: number | null) => void;
 
 const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
+
+/** A tappable directions link for a spot: its pin when it has one, otherwise the typed address. */
+function mapsLink(loc: { address: string | null; lat: number | null; lng: number | null }): string {
+  const q = loc.lat !== null && loc.lng !== null ? `${loc.lat},${loc.lng}` : loc.address ?? "";
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+}
 
 export default function Dispatch({
   isOwner,
@@ -267,6 +275,13 @@ function LocationRow({
         {dist && <span className={s.locDist}>{dist}</span>}
         {loc.status === "done" && loc.done_by_name && <span className={s.locWho}>by {loc.done_by_name}</span>}
       </div>
+      {loc.address && (
+        <a className={s.locAddr} href={mapsLink(loc)} target="_blank" rel="noreferrer">
+          📍 {loc.address}
+        </a>
+      )}
+      {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
+      <PhotoThumbs photos={loc.photos} />
       <div className={s.locBtns}>
         {loc.status === "todo" && (
           <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void act("start")} data-testid="dispatch-start">
@@ -319,6 +334,176 @@ function BoardSummary({ board }: { board: Board }) {
         </span>
       </div>
       <ProgressBar p={prog} />
+    </div>
+  );
+}
+
+// ---------------- photos ----------------
+
+function PhotoThumbs({ photos, onRemove }: { photos?: LocationPhoto[]; onRemove?: (id: number) => void }) {
+  if (!photos || photos.length === 0) return null;
+  return (
+    <div className={s.photoStrip} data-testid="dispatch-photos">
+      {photos.map((p) => {
+        const url = snowPhotoUrl(p.name) ?? "";
+        return (
+          <span key={p.id} className={s.photoThumb}>
+            <a href={url} target="_blank" rel="noreferrer">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={url} alt="Location reference" loading="lazy" />
+            </a>
+            {onRemove && (
+              <button type="button" className={s.photoRm} aria-label="Remove photo" onClick={() => onRemove(p.id)} data-testid="dispatch-photo-rm">
+                ×
+              </button>
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---------------- add a location (owner, with address + photos) ----------------
+
+function AddLocationForm({ route, onReload, say }: { route: DispatchRoute; onReload: () => Promise<void>; say: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [address, setAddress] = useState("");
+  const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [geoMsg, setGeoMsg] = useState("");
+  const [notes, setNotes] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [saving, setSaving] = useState(false);
+
+  async function findOnMap() {
+    if (!address.trim()) return;
+    setGeoBusy(true);
+    setGeoMsg("");
+    try {
+      const hit = await geocodeAddress(address);
+      setPin(hit);
+      setGeoMsg(hit ? "Pin set from address ✓" : "Couldn't place that address — it'll still be saved as text.");
+    } finally {
+      setGeoBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      const addr = address.trim();
+      let pinNow = pin;
+      if (addr && !pinNow) {
+        try {
+          pinNow = await geocodeAddress(addr);
+        } catch {
+          /* geocode is best-effort; the address is still saved as text */
+        }
+      }
+      const res = await apiJson<{ locations: DispatchLocation[] }>(`/api/snow/dispatch/routes/${route.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          match: !!route.pdf_route_id,
+          locations: [{ name, address: addr || null, lat: pinNow?.lat ?? null, lng: pinNow?.lng ?? null, notes: notes.trim() || null }],
+        }),
+      });
+      const loc = res.locations?.[0];
+      let photoFail = 0;
+      if (loc && files.length) {
+        for (const f of files.slice(0, MAX_PHOTOS_PER_LOCATION)) {
+          try {
+            const blob = await shrinkPhoto(f);
+            const fd = new FormData();
+            fd.append("photo", blob, "photo.jpg");
+            await apiJson(`/api/snow/dispatch/locations/${loc.id}/photos`, { method: "POST", body: fd });
+          } catch {
+            photoFail++;
+          }
+        }
+      }
+      setName("");
+      setAddress("");
+      setPin(null);
+      setGeoMsg("");
+      setNotes("");
+      setFiles([]);
+      setOpen(false);
+      await onReload();
+      say(photoFail ? `Location added; ${photoFail} photo${photoFail === 1 ? "" : "s"} couldn't upload.` : "Location added.");
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => setOpen(true)} data-testid="dispatch-add-detailed">
+        + Add one with address & photos
+      </button>
+    );
+  }
+
+  return (
+    <div className={s.addForm} data-testid="dispatch-add-form">
+      <label className={g.lbl} htmlFor={`add-name-${route.id}`}>
+        Location name
+      </label>
+      <input id={`add-name-${route.id}`} type="text" maxLength={160} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Tinworks lot" />
+
+      <label className={g.lbl} htmlFor={`add-addr-${route.id}`}>
+        Address (optional)
+      </label>
+      <div className={s.addrRow}>
+        <input
+          id={`add-addr-${route.id}`}
+          type="text"
+          maxLength={200}
+          value={address}
+          onChange={(e) => {
+            setAddress(e.target.value);
+            setPin(null);
+            setGeoMsg("");
+          }}
+          placeholder="123 N Rouse Ave, Bozeman MT"
+        />
+        <button type="button" className={`${g.btn} ${g.sec}`} disabled={geoBusy || !address.trim()} onClick={() => void findOnMap()} data-testid="dispatch-geocode">
+          {geoBusy ? "Finding…" : "Find on map"}
+        </button>
+      </div>
+      {geoMsg && <p className={s.pinLine}>{geoMsg}</p>}
+
+      <label className={g.lbl} htmlFor={`add-notes-${route.id}`}>
+        Notes (optional)
+      </label>
+      <textarea id={`add-notes-${route.id}`} rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Plow the driveway, not the alley. Gate code 0107." />
+
+      <label className={g.lbl} htmlFor={`add-photos-${route.id}`}>
+        Photos (optional, up to {MAX_PHOTOS_PER_LOCATION})
+      </label>
+      <input
+        id={`add-photos-${route.id}`}
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
+        data-testid="dispatch-add-photos"
+      />
+      {files.length > 0 && <p className={s.pinLine}>{files.length} photo{files.length === 1 ? "" : "s"} selected</p>}
+
+      <div className={s.actions}>
+        <button type="button" className={g.btn} disabled={saving || !name.trim()} onClick={() => void save()} data-testid="dispatch-add-save">
+          {saving ? "Adding…" : "Add location"}
+        </button>
+        <button type="button" className={`${g.btn} ${g.sec}`} disabled={saving} onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }
@@ -603,8 +788,10 @@ function RouteCard({
           {locs.map((l) => (
             <OwnerLocationRow key={l.id} loc={l} route={route} board={board} onReload={onReload} onOpenMap={onOpenMap} onPatch={onPatch} say={say} />
           ))}
+          <AddLocationForm route={route} onReload={onReload} say={say} />
+
           <label className={g.lbl} htmlFor={`disp-paste-${route.id}`}>
-            Add locations (one per line)
+            Or paste a quick list (one per line)
           </label>
           <textarea
             id={`disp-paste-${route.id}`}
@@ -616,7 +803,7 @@ function RouteCard({
           />
           <div className={s.actions}>
             <button type="button" className={g.btn} disabled={importing || !paste.trim()} onClick={() => void importList()} data-testid="dispatch-import">
-              {importing ? "Adding…" : "Add locations"}
+              {importing ? "Adding…" : "Add from list"}
             </button>
             <button type="button" className={`${g.btn} ${g.danger}`} onClick={() => void removeRoute()} data-testid="dispatch-del-route">
               {confirmDel ? "Tap again to delete route" : "Delete route"}
@@ -709,6 +896,49 @@ function OwnerLocationRow({
     }
   }
 
+  async function addPhotos(fileList: FileList | null) {
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) return;
+    setBusy(true);
+    let photos = loc.photos ?? [];
+    let failed = 0;
+    try {
+      for (const f of files) {
+        if ((photos?.length ?? 0) >= MAX_PHOTOS_PER_LOCATION) {
+          failed++;
+          continue;
+        }
+        try {
+          const blob = await shrinkPhoto(f);
+          const fd = new FormData();
+          fd.append("photo", blob, "photo.jpg");
+          const res = await apiJson<{ photos: LocationPhoto[] }>(`/api/snow/dispatch/locations/${loc.id}/photos`, { method: "POST", body: fd });
+          photos = res.photos;
+        } catch {
+          failed++;
+        }
+      }
+      onPatch({ ...loc, photos });
+      if (failed) say(`${failed} photo${failed === 1 ? "" : "s"} couldn't be added.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removePhoto(photoId: number) {
+    setBusy(true);
+    try {
+      const res = await apiJson<{ photos: LocationPhoto[] }>(`/api/snow/dispatch/locations/${loc.id}/photos/${photoId}`, { method: "DELETE" });
+      onPatch({ ...loc, photos: res.photos });
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const photoCount = loc.photos?.length ?? 0;
+
   return (
     <div className={s.ownerLoc} data-testid="dispatch-owner-loc">
       <div className={s.ownerLocTop}>
@@ -742,6 +972,13 @@ function OwnerLocationRow({
           </span>
         )}
       </div>
+      {loc.address && (
+        <a className={s.locAddr} href={mapsLink(loc)} target="_blank" rel="noreferrer">
+          📍 {loc.address}
+        </a>
+      )}
+      {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
+      <PhotoThumbs photos={loc.photos} onRemove={(id) => void removePhoto(id)} />
       <div className={s.ownerLocBtns}>
         <select aria-label={`Assign ${loc.name}`} disabled={busy} value={loc.assigned_to ?? ""} onChange={(e) => void assign(e.target.value)} data-testid="dispatch-assign-one">
           <option value="">Unassigned</option>
@@ -751,6 +988,12 @@ function OwnerLocationRow({
             </option>
           ))}
         </select>
+        {photoCount < MAX_PHOTOS_PER_LOCATION && (
+          <label className={g.linkbtn} data-testid="dispatch-owner-addphoto">
+            + Photo
+            <input type="file" accept="image/*" multiple hidden disabled={busy} onChange={(e) => { void addPhotos(e.target.files); e.target.value = ""; }} />
+          </label>
+        )}
         {loc.status !== "todo" && (
           <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void reset()}>
             Reset

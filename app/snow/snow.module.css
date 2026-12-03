@@ -391,4 +391,18 @@
 .ownerLocPage { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 13px; color: var(--text-dim); }
 .ownerLocPage input { width: 52px; min-height: 36px; text-align: center; padding: 2px 4px; }
 
+/* address, notes, photos on a location */
+.locAddr { display: inline-block; font-size: 13px; color: var(--accent, #2b7); text-decoration: none; margin: 2px 0; word-break: break-word; }
+.locAddr:hover { text-decoration: underline; }
+.locNotes { font-size: 13px; color: var(--text-dim); margin: 2px 0; white-space: pre-wrap; }
+.photoStrip { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.photoThumb { position: relative; width: 72px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--surface-2, #eee); }
+.photoThumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photoRm { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border: none; border-radius: 50%; background: rgba(0,0,0,0.6); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+
+/* add-a-location form */
+.addForm { display: grid; gap: 4px; padding: 12px; margin: 8px 0; border: 1px solid var(--surface-border); border-radius: 10px; background: var(--surface-2, rgba(0,0,0,0.02)); }
+.addrRow { display: flex; gap: 8px; align-items: center; }
+.addrRow input { flex: 1 1 auto; min-width: 0; }
+
 .headActions { display: flex; align-items: center; gap: 12px; }
