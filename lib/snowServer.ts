@@ -29,7 +29,7 @@ export async function ensureSnowBucket(db: Db): Promise<string | null> {
     // (getBucket returns snake_case; updateBucket options are camelCase — a supabase-js quirk.)
     const allowed = (data as { allowed_mime_types?: string[] | null }).allowed_mime_types ?? [];
     if (!allowed.includes("image/jpeg")) {
-      await db.storage.updateBucket(SNOW_BUCKET, { allowedMimeTypes: mimes, fileSizeLimit: MAX_ROUTE_BYTES });
+      await db.storage.updateBucket(SNOW_BUCKET, { public: false, allowedMimeTypes: mimes, fileSizeLimit: MAX_ROUTE_BYTES });
     }
     return null;
   }
