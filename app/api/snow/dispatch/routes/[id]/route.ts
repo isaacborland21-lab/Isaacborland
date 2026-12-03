@@ -10,6 +10,7 @@ import {
   cleanPage,
   cleanPin,
   cleanRouteName,
+  matchPageFor,
   matchPages,
   parseImportList,
 } from "@/lib/snowDispatch";
@@ -57,6 +58,25 @@ export async function PUT(request: Request, { params }: Ctx) {
     const up = await db.from("snow_dispatch_routes").update(patch).eq("id", id).select(ROUTE_COLS).single();
     if (up.error) return dbError(up.error.message);
     if (!up.data) return fail("Route not found.", 404);
+  }
+
+  // When a map is linked, fill each location's PDF page from the map's stops by name. Only pages still
+  // unset are filled, so a page the owner typed by hand (e.g. for an image-only map) is never clobbered.
+  if (has("pdf_route_id") && typeof patch.pdf_route_id === "string") {
+    const pdfRoute = (await loadRoutes(db)).find((r) => r.id === patch.pdf_route_id);
+    if (pdfRoute) {
+      const locs = await db.from("snow_dispatch_locations").select("id, name, pdf_page").eq("route_id", id);
+      if (locs.error) return dbError(locs.error.message);
+      const now = new Date().toISOString();
+      for (const l of locs.data ?? []) {
+        if (l.pdf_page !== null && l.pdf_page !== undefined) continue;
+        const page = matchPageFor(String(l.name), pdfRoute.stops);
+        if (page !== null) {
+          const up = await db.from("snow_dispatch_locations").update({ pdf_page: page, updated_at: now }).eq("id", l.id);
+          if (up.error) return dbError(up.error.message);
+        }
+      }
+    }
   }
 
   // assign the whole route to one person (or clear it)

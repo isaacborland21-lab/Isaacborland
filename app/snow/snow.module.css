@@ -388,4 +388,7 @@
 .ownerLocBtns { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .ownerLocBtns select { flex: 1 1 140px; min-height: 44px; }
 
+.ownerLocPage { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; font-size: 13px; color: var(--text-dim); }
+.ownerLocPage input { width: 52px; min-height: 36px; text-align: center; padding: 2px 4px; }
+
 .headActions { display: flex; align-items: center; gap: 12px; }
