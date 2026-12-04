@@ -20,14 +20,23 @@ export async function requireSnow(ownerOnly = false): Promise<SnowWho | NextResp
   return { userId: me.userId, owner, name: me.name };
 }
 
-/** Makes the private "snow" bucket if it isn't there yet (PDFs plus the routes list, nothing else). */
+/** Makes the private "snow" bucket if it isn't there yet (route PDFs, the routes list, and location photos). */
 export async function ensureSnowBucket(db: Db): Promise<string | null> {
+  const mimes = ["application/pdf", "application/json", "image/jpeg"];
   const { data } = await db.storage.getBucket(SNOW_BUCKET);
-  if (data) return null;
+  if (data) {
+    // Older buckets were PDF/JSON only; make sure location photos (JPEG) are allowed too.
+    // (getBucket returns snake_case; updateBucket options are camelCase — a supabase-js quirk.)
+    const allowed = (data as { allowed_mime_types?: string[] | null }).allowed_mime_types ?? [];
+    if (!allowed.includes("image/jpeg")) {
+      await db.storage.updateBucket(SNOW_BUCKET, { public: false, allowedMimeTypes: mimes, fileSizeLimit: MAX_ROUTE_BYTES });
+    }
+    return null;
+  }
   const { error } = await db.storage.createBucket(SNOW_BUCKET, {
     public: false,
     fileSizeLimit: MAX_ROUTE_BYTES,
-    allowedMimeTypes: ["application/pdf", "application/json"],
+    allowedMimeTypes: mimes,
   });
   if (error && !/already exists/i.test(error.message)) return `Could not set up storage for the routes: ${error.message}`;
   return null;

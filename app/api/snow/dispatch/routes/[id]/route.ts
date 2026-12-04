@@ -6,7 +6,9 @@ import { loadRoutes } from "@/lib/snowServer";
 import {
   Crew,
   MAX_LOCATIONS_PER_ROUTE,
+  cleanAddress,
   cleanLocName,
+  cleanNotes,
   cleanPage,
   cleanPin,
   cleanRouteName,
@@ -145,7 +147,7 @@ export async function POST(request: Request, { params }: Ctx) {
   if (!routeRes.data) return fail("Route not found.", 404);
   const route = toRoute(routeRes.data);
 
-  let incoming: { name: string; pdf_page: number | null; lat?: number | null; lng?: number | null }[] = [];
+  let incoming: { name: string; pdf_page: number | null; lat?: number | null; lng?: number | null; address?: string | null; notes?: string | null }[] = [];
   if (typeof body.text === "string") {
     const parsed = parseImportList(body.text);
     if (!parsed.ok) return fail(parsed.error, 400);
@@ -158,7 +160,7 @@ export async function POST(request: Request, { params }: Ctx) {
       if (!n.ok) return fail(n.error, 400);
       const pin = cleanPin(o.lat, o.lng);
       if (!pin.ok) return fail(pin.error, 400);
-      incoming.push({ name: n.name, pdf_page: cleanPage(o.pdf_page), lat: pin.lat, lng: pin.lng });
+      incoming.push({ name: n.name, pdf_page: cleanPage(o.pdf_page), lat: pin.lat, lng: pin.lng, address: cleanAddress(o.address), notes: cleanNotes(o.notes) });
     }
   }
   if (incoming.length === 0) return fail("No locations to add.", 400);
@@ -175,7 +177,7 @@ export async function POST(request: Request, { params }: Ctx) {
   if ((existing.count ?? 0) + incoming.length > MAX_LOCATIONS_PER_ROUTE) return fail(`That would be over ${MAX_LOCATIONS_PER_ROUTE} locations on one route.`, 400);
   let pos = (countRes.data?.[0]?.position ?? -1) + 1;
 
-  const rows = incoming.map((l) => ({ route_id: id, name: l.name, pdf_page: l.pdf_page, lat: l.lat ?? null, lng: l.lng ?? null, position: pos++ }));
+  const rows = incoming.map((l) => ({ route_id: id, name: l.name, pdf_page: l.pdf_page, lat: l.lat ?? null, lng: l.lng ?? null, address: l.address ?? null, notes: l.notes ?? null, position: pos++ }));
   const ins = await db.from("snow_dispatch_locations").insert(rows).select(LOC_COLS);
   if (ins.error) return dbError(ins.error.message);
   return NextResponse.json({ added: ins.data.length, locations: ins.data.map((r) => toLocation(r, who.userId)) }, { headers: noStore });

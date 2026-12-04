@@ -4,6 +4,31 @@ import { MAX_PHOTO_BYTES } from "@/lib/graffiti";
 export const photoUrl = (name: string | null | undefined) =>
   name ? `/api/graffiti/photo/${encodeURIComponent(name)}` : null;
 
+/** URL for a snow dispatch location photo (served from the private snow bucket). */
+export const snowPhotoUrl = (name: string | null | undefined) =>
+  name ? `/api/snow/dispatch/photo/${encodeURIComponent(name)}` : null;
+
+/**
+ * Turns a typed street address into a map pin, or null (never throws). Free OpenStreetMap service, no key.
+ * Biased to the US; the crew can still drop a pin by hand when a rural address doesn't resolve.
+ */
+export async function geocodeAddress(address: string): Promise<{ lat: number; lng: number } | null> {
+  const q = address.trim();
+  if (q.length < 3) return null;
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&q=${encodeURIComponent(q)}`);
+    if (!res.ok) return null;
+    const hits = (await res.json()) as { lat?: string; lon?: string }[];
+    const h = hits[0];
+    if (!h || h.lat === undefined || h.lon === undefined) return null;
+    const lat = Number(h.lat);
+    const lng = Number(h.lon);
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** fetch + JSON with friendly errors (offline, expired sign-in, server messages). */
 export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;

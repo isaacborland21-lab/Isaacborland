@@ -114,18 +114,18 @@ export async function checkPhoto(file: File): Promise<{ ok: true; bytes: Uint8Ar
   return { ok: true, bytes };
 }
 
-export async function uploadPhoto(db: Db, bytes: Uint8Array): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+export async function uploadPhoto(db: Db, bytes: Uint8Array, bucket: string = BUCKET): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
   const name = `${randomBytes(16).toString("hex")}.jpg`;
-  const { error } = await db.storage.from(BUCKET).upload(name, bytes, { contentType: "image/jpeg", upsert: false });
+  const { error } = await db.storage.from(bucket).upload(name, bytes, { contentType: "image/jpeg", upsert: false });
   if (error) return { ok: false, error: `Photo upload failed: ${error.message}` };
   return { ok: true, name };
 }
 
-export async function removePhotos(db: Db, names: (string | null | undefined)[]) {
+export async function removePhotos(db: Db, names: (string | null | undefined)[], bucket: string = BUCKET) {
   const list = names.filter((n): n is string => !!n);
   if (list.length === 0) return;
   try {
-    await db.storage.from(BUCKET).remove(list);
+    await db.storage.from(bucket).remove(list);
   } catch {
     /* a leftover file is harmless; never fail the request over it */
   }
