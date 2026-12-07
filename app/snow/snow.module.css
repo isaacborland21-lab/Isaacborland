@@ -377,6 +377,10 @@
 .routeCardHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .routeCardName { background: none; border: 0; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; min-width: 0; }
 .routeCardName:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.routeCardName { flex: 1 1 auto; }
+.routeDelBtn { flex: 0 0 auto; background: none; border: 1px solid var(--surface-border); border-radius: 8px; padding: 4px 10px; min-height: 32px; font-size: 13px; color: var(--danger, #c0392b); cursor: pointer; white-space: nowrap; }
+.routeDelBtn:hover { background: color-mix(in srgb, var(--danger, #c0392b) 10%, transparent); }
+.routeDelArmed { background: var(--danger, #c0392b); border-color: var(--danger, #c0392b); color: #fff; font-weight: 600; }
 
 .assignRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .assignRow select { flex: 1 1 160px; min-height: 48px; }
