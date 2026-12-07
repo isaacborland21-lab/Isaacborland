@@ -22,6 +22,9 @@ type Toast = (msg: string) => void;
 const BOZEMAN: [number, number] = [45.679, -111.038];
 const ROUTE_KEY = "snow_route";
 const LIST_KEY = "snow_routes_cache";
+// The live "Where you are" GPS map is parked for now. Flip to true to bring it (and the tap-the-map pin
+// picker in Manage routes) back.
+const SHOW_LIVE_MAP = false;
 
 const readStore = (k: string) => {
   try {
@@ -297,22 +300,24 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
         )
       )}
 
-      <div className={s.section} ref={mapAnchor}>
-        <div className={s.sectionHead}>
-          <h3>Where you are</h3>
+      {SHOW_LIVE_MAP && (
+        <div className={s.section} ref={mapAnchor}>
+          <div className={s.sectionHead}>
+            <h3>Where you are</h3>
+          </div>
+          <LiveMap
+            active={active}
+            routes={sorted}
+            selectedId={selected?.id ?? null}
+            atKey={atStop ? `${atStop.route.id}:${atStop.stop.page}` : null}
+            here={here}
+            placing={placing}
+            onPoint={goTo}
+            onTap={onMapTap}
+            onCancelPlacing={cancelPin}
+          />
         </div>
-        <LiveMap
-          active={active}
-          routes={sorted}
-          selectedId={selected?.id ?? null}
-          atKey={atStop ? `${atStop.route.id}:${atStop.stop.page}` : null}
-          here={here}
-          placing={placing}
-          onPoint={goTo}
-          onTap={onMapTap}
-          onCancelPlacing={cancelPin}
-        />
-      </div>
+      )}
 
       {selected && (
         <div className={s.section}>
@@ -373,7 +378,7 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
         </div>
       )}
 
-      {owner && <ManageRoutes routes={sorted} here={here} toast={toast} onList={applyList} requestPin={requestPin} onUploaded={(id) => pick(id)} />}
+      {owner && <ManageRoutes routes={sorted} here={here} toast={toast} onList={applyList} requestPin={requestPin} onUploaded={(id) => pick(id)} mapOn={SHOW_LIVE_MAP} />}
 
       {toastMsg && (
         <div className={g.toast} role="status">
