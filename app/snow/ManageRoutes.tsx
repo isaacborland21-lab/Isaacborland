@@ -84,12 +84,14 @@ function PinPicker({
   here,
   requestPin,
   label,
+  mapOn,
 }: {
   value: PinValue;
   onChange: (v: PinValue) => void;
   here: Here | null;
   requestPin: RequestPin;
   label: string;
+  mapOn: boolean;
 }) {
   return (
     <>
@@ -97,9 +99,11 @@ function PinPicker({
         {value ? `Pin set at ${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}` : "No pin."}
       </p>
       <div className={s.pinBtns}>
-        <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${label} is`, (ll) => onChange(ll))}>
-          Tap the map
-        </button>
+        {mapOn && (
+          <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${label} is`, (ll) => onChange(ll))}>
+            Tap the map
+          </button>
+        )}
         <button type="button" className={`${g.btn} ${g.sec}`} disabled={!here} onClick={() => here && onChange({ lat: here.lat, lng: here.lng })}>
           Use my location
         </button>
@@ -121,6 +125,7 @@ function StopsEditor({
   requestPin,
   near,
   onReread,
+  mapOn,
 }: {
   stops: SnowStop[];
   onChange: (next: SnowStop[]) => void;
@@ -128,6 +133,7 @@ function StopsEditor({
   requestPin: RequestPin;
   near: LatLng;
   onReread?: () => void;
+  mapOn: boolean;
 }) {
   const [finding, setFinding] = useState<string | null>(null);
   const [found, setFound] = useState<Record<number, string>>({});
@@ -209,9 +215,11 @@ function StopsEditor({
             <button type="button" className={`${g.btn} ${g.sec}`} disabled={!!finding} onClick={() => void findOne(st)}>
               Find on map
             </button>
-            <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${st.title} is`, (ll) => set(st.page, ll))}>
-              Tap the map
-            </button>
+            {mapOn && (
+              <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${st.title} is`, (ll) => set(st.page, ll))}>
+                Tap the map
+              </button>
+            )}
             <button type="button" className={`${g.btn} ${g.sec}`} disabled={!here} onClick={() => here && set(st.page, { lat: here.lat, lng: here.lng })}>
               Here
             </button>
@@ -234,6 +242,7 @@ export default function ManageRoutes({
   onList,
   requestPin,
   onUploaded,
+  mapOn = true,
 }: {
   routes: SnowRoute[];
   here: Here | null;
@@ -241,6 +250,7 @@ export default function ManageRoutes({
   onList: (list: SnowRoute[]) => void;
   requestPin: RequestPin;
   onUploaded: (id: string) => void;
+  mapOn?: boolean;
 }) {
   const [name, setName] = useState("");
   const [notes, setNotes] = useState("");
@@ -333,7 +343,7 @@ export default function ManageRoutes({
           <textarea id="snow-new-notes" rows={2} maxLength={500} placeholder="e.g. Sidewalks by 8am." value={notes} onChange={(e) => setNotes(e.target.value)} />
           <span className={g.lbl}>Route map pin (optional)</span>
           <p className={s.pinLine}>Only needed for a route without stops. With stops, pin the stops after adding it.</p>
-          <PinPicker value={pin} onChange={setPin} here={here} requestPin={requestPin} label={name.trim() || "this route"} />
+          <PinPicker value={pin} onChange={setPin} here={here} requestPin={requestPin} label={name.trim() || "this route"} mapOn={mapOn} />
           {pct !== null && (
             <div className={s.progress} aria-label={`Uploading ${pct}%`}>
               <div style={{ width: `${pct}%` }} />
@@ -353,7 +363,7 @@ export default function ManageRoutes({
         </div>
 
         {routes.map((r) => (
-          <RouteRow key={r.id} route={r} here={here} toast={toast} onList={onList} requestPin={requestPin} startEditing={r.id === justAdded && r.stops.length > 1} />
+          <RouteRow key={r.id} route={r} here={here} toast={toast} onList={onList} requestPin={requestPin} mapOn={mapOn} startEditing={r.id === justAdded && r.stops.length > 1} />
         ))}
       </div>
     </details>
@@ -366,6 +376,7 @@ function RouteRow({
   toast,
   onList,
   requestPin,
+  mapOn,
   startEditing,
 }: {
   route: SnowRoute;
@@ -373,6 +384,7 @@ function RouteRow({
   toast: Toast;
   onList: (list: SnowRoute[]) => void;
   requestPin: RequestPin;
+  mapOn: boolean;
   startEditing: boolean;
 }) {
   const [editing, setEditing] = useState(startEditing);
@@ -492,9 +504,9 @@ function RouteRow({
           <textarea id={`snow-notes-${route.id}`} rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} />
           <span className={g.lbl}>Stops ({stops.length})</span>
           <p className={s.pinLine}>A pinned stop lets the crew page open its page automatically when a phone gets within about 500 ft.</p>
-          <StopsEditor stops={stops} onChange={setStops} here={here} requestPin={requestPin} near={near} onReread={() => void reread()} />
+          <StopsEditor stops={stops} onChange={setStops} here={here} requestPin={requestPin} near={near} onReread={() => void reread()} mapOn={mapOn} />
           <span className={g.lbl}>Route map pin</span>
-          <PinPicker value={pin} onChange={setPin} here={here} requestPin={requestPin} label={name.trim() || route.name} />
+          <PinPicker value={pin} onChange={setPin} here={here} requestPin={requestPin} label={name.trim() || route.name} mapOn={mapOn} />
           {err && <p className={s.formErr}>{err}</p>}
           <div className={s.actions}>
             <button type="button" className={g.btn} disabled={!!busy} onClick={() => void save()} data-testid="snow-save">

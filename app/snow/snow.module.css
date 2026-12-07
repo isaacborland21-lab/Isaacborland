@@ -419,7 +419,13 @@
 .lightboxNext { right: 10px; }
 .lightboxCount { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); color: #fff; font-size: 14px; background: rgba(0,0,0,0.5); padding: 4px 12px; border-radius: 999px; }
 
-.mapBtn { background: var(--accent, #2b7); color: #fff; font-weight: 600; }
+.viewMapBtn { background: var(--accent, #2b7); color: #fff; font-weight: 600; }
+
+/* owner Board / Work view toggle */
+.viewToggle { display: inline-flex; border: 1px solid var(--surface-border); border-radius: 999px; overflow: hidden; }
+.viewToggle button { background: none; border: 0; padding: 6px 14px; min-height: 36px; font: inherit; font-size: 13px; color: var(--text-dim); cursor: pointer; }
+.viewToggle button + button { border-left: 1px solid var(--surface-border); }
+.viewOn { background: var(--accent, #2b7) !important; color: #fff !important; font-weight: 600; }
 
 /* add-a-location form */
 .addForm { display: grid; gap: 4px; padding: 12px; margin: 8px 0; border: 1px solid var(--surface-border); border-radius: 10px; background: var(--surface-2, rgba(0,0,0,0.02)); }

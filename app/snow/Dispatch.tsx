@@ -52,6 +52,7 @@ export default function Dispatch({
   const [board, setBoard] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<"board" | "work">("board");
   const [toast, setToast] = useState<string | null>(null);
   const loadedOnce = useRef(false);
 
@@ -129,16 +130,34 @@ export default function Dispatch({
       <div className={s.sectionHead}>
         <h3>Dispatch board</h3>
         <span className={s.headActions}>
+          <span className={s.viewToggle} role="group" aria-label="View">
+            <button type="button" className={view === "board" ? s.viewOn : ""} aria-pressed={view === "board"} onClick={() => setView("board")} data-testid="dispatch-view-board">
+              Board
+            </button>
+            <button type="button" className={view === "work" ? s.viewOn : ""} aria-pressed={view === "work"} onClick={() => setView("work")} data-testid="dispatch-view-work">
+              Work view
+            </button>
+          </span>
           <button type="button" className={g.linkbtn} onClick={() => void load()} data-testid="dispatch-refresh">
             Refresh
           </button>
-          <button type="button" className={g.linkbtn} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-            {open ? "Hide" : "Show"}
-          </button>
         </span>
       </div>
-      <BoardSummary board={board} />
-      {open && <OwnerBoard board={board} pdfRoutes={pdfRoutes} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />}
+
+      {view === "work" ? (
+        <CrewList board={board} here={here} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
+      ) : (
+        <>
+          <BoardSummary board={board} />
+          <div className={s.sectionHead}>
+            <span className={s.progSub}>Assign crew, add spots, link maps</span>
+            <button type="button" className={g.linkbtn} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+              {open ? "Hide routes" : "Show routes"}
+            </button>
+          </div>
+          {open && <OwnerBoard board={board} pdfRoutes={pdfRoutes} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />}
+        </>
+      )}
       {toast && (
         <div className={g.toast} role="status">
           {toast}
@@ -163,6 +182,9 @@ function CrewList({
   say,
   toast,
   onRefresh,
+  heading = "My snow list",
+  showAssignee = false,
+  emptyNote = false,
 }: {
   board: Board;
   here: Here;
@@ -171,13 +193,17 @@ function CrewList({
   say: (m: string) => void;
   toast: string | null;
   onRefresh: () => void;
+  heading?: string;
+  showAssignee?: boolean;
+  emptyNote?: boolean;
 }) {
   const pdfOf = useMemo(() => new Map(board.routes.map((r) => [r.id, r.pdf_route_id])), [board.routes]);
   const routeName = useMemo(() => new Map(board.routes.map((r) => [r.id, r.name])), [board.routes]);
   const mine = board.locations;
   const prog = progressOf(mine);
 
-  if (mine.length === 0) return null; // nothing assigned yet: the crew member just sees the normal route viewer
+  // crew with nothing assigned: just show the normal route viewer. The owner's work view says so instead.
+  if (mine.length === 0) return emptyNote ? <p className={g.empty}>No spots yet. Add them to a route on the Board.</p> : null;
 
   // group by route, each route's spots sorted (in progress, then to do, then done)
   const groups = sortByPosition(board.routes.filter((r) => mine.some((l) => l.route_id === r.id))).map((r) => ({
@@ -188,7 +214,7 @@ function CrewList({
   return (
     <div className={s.section} data-testid="dispatch-mine">
       <div className={s.sectionHead}>
-        <h3>My snow list</h3>
+        <h3>{heading}</h3>
         <span className={s.headActions}>
           <button type="button" className={g.linkbtn} onClick={onRefresh} data-testid="dispatch-refresh">
             Refresh
@@ -212,7 +238,7 @@ function CrewList({
               onOpenMap={onOpenMap}
               onPatch={onPatch}
               say={say}
-              showAssignee={false}
+              showAssignee={showAssignee}
             />
           ))}
         </div>
@@ -284,7 +310,7 @@ function LocationRow({
       <PhotoThumbs photos={loc.photos} large />
       <div className={s.locBtns}>
         {canMap && (
-          <button type="button" className={`${g.btn} ${s.mapBtn}`} onClick={() => onOpenMap(pdfRouteId!, loc.pdf_page)} data-testid="dispatch-map">
+          <button type="button" className={`${g.btn} ${s.viewMapBtn}`} onClick={() => onOpenMap(pdfRouteId!, loc.pdf_page)} data-testid="dispatch-map">
             🗺 View map{loc.pdf_page ? ` · p.${loc.pdf_page}` : ""}
           </button>
         )}
