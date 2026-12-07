@@ -402,7 +402,24 @@
 .photoStrip { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .photoThumb { position: relative; width: 72px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--surface-2, #eee); }
 .photoThumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.photoRm { position: absolute; top: 2px; right: 2px; width: 22px; height: 22px; border: none; border-radius: 50%; background: rgba(0,0,0,0.6); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.photoOpen { display: block; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; background: none; cursor: zoom-in; }
+.photoRm { position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border: none; border-radius: 50%; background: rgba(0,0,0,0.6); color: #fff; font-size: 16px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; z-index: 1; }
+/* On a crew member's route, photos are big enough to actually read from a truck cab. */
+.photoStripLg .photoThumb { width: 46%; height: 160px; flex: 1 1 46%; min-width: 150px; }
+@media (max-width: 420px) { .photoStripLg .photoThumb { width: 100%; height: 200px; flex-basis: 100%; } }
+
+/* full-screen photo viewer */
+.lightbox { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.92); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.lightboxImg { max-width: 100%; max-height: 92vh; object-fit: contain; border-radius: 6px; cursor: default; }
+.lightboxClose { position: absolute; top: 12px; right: 12px; width: 48px; height: 48px; border: none; border-radius: 50%; background: rgba(255,255,255,0.15); color: #fff; font-size: 30px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.lightboxClose:hover { background: rgba(255,255,255,0.3); }
+.lightboxNav { position: absolute; top: 50%; transform: translateY(-50%); width: 52px; height: 52px; border: none; border-radius: 50%; background: rgba(255,255,255,0.15); color: #fff; font-size: 34px; line-height: 1; cursor: pointer; }
+.lightboxNav:hover { background: rgba(255,255,255,0.3); }
+.lightboxPrev { left: 10px; }
+.lightboxNext { right: 10px; }
+.lightboxCount { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); color: #fff; font-size: 14px; background: rgba(0,0,0,0.5); padding: 4px 12px; border-radius: 999px; }
+
+.mapBtn { background: var(--accent, #2b7); color: #fff; font-weight: 600; }
 
 /* add-a-location form */
 .addForm { display: grid; gap: 4px; padding: 12px; margin: 8px 0; border: 1px solid var(--surface-border); border-radius: 10px; background: var(--surface-2, rgba(0,0,0,0.02)); }

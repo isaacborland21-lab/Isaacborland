@@ -281,8 +281,13 @@ function LocationRow({
         </a>
       )}
       {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
-      <PhotoThumbs photos={loc.photos} />
+      <PhotoThumbs photos={loc.photos} large />
       <div className={s.locBtns}>
+        {canMap && (
+          <button type="button" className={`${g.btn} ${s.mapBtn}`} onClick={() => onOpenMap(pdfRouteId!, loc.pdf_page)} data-testid="dispatch-map">
+            🗺 View map{loc.pdf_page ? ` · p.${loc.pdf_page}` : ""}
+          </button>
+        )}
         {loc.status === "todo" && (
           <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void act("start")} data-testid="dispatch-start">
             Start
@@ -296,11 +301,6 @@ function LocationRow({
         {loc.status === "done" && (
           <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void act("reopen")} data-testid="dispatch-reopen">
             Reopen
-          </button>
-        )}
-        {canMap && (
-          <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => onOpenMap(pdfRouteId!, loc.pdf_page)} data-testid="dispatch-map">
-            Map
           </button>
         )}
       </div>
@@ -340,26 +340,74 @@ function BoardSummary({ board }: { board: Board }) {
 
 // ---------------- photos ----------------
 
-function PhotoThumbs({ photos, onRemove }: { photos?: LocationPhoto[]; onRemove?: (id: number) => void }) {
+function PhotoThumbs({ photos, onRemove, large }: { photos?: LocationPhoto[]; onRemove?: (id: number) => void; large?: boolean }) {
+  const [viewer, setViewer] = useState<number | null>(null);
   if (!photos || photos.length === 0) return null;
   return (
-    <div className={s.photoStrip} data-testid="dispatch-photos">
-      {photos.map((p) => {
-        const url = snowPhotoUrl(p.name) ?? "";
-        return (
-          <span key={p.id} className={s.photoThumb}>
-            <a href={url} target="_blank" rel="noreferrer">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={url} alt="Location reference" loading="lazy" />
-            </a>
-            {onRemove && (
-              <button type="button" className={s.photoRm} aria-label="Remove photo" onClick={() => onRemove(p.id)} data-testid="dispatch-photo-rm">
-                ×
+    <>
+      <div className={`${s.photoStrip} ${large ? s.photoStripLg : ""}`} data-testid="dispatch-photos">
+        {photos.map((p, i) => {
+          const url = snowPhotoUrl(p.name) ?? "";
+          return (
+            <span key={p.id} className={s.photoThumb}>
+              <button type="button" className={s.photoOpen} onClick={() => setViewer(i)} aria-label="View photo larger" data-testid="dispatch-photo-open">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={url} alt="Location reference" loading="lazy" />
               </button>
-            )}
-          </span>
-        );
-      })}
+              {onRemove && (
+                <button type="button" className={s.photoRm} aria-label="Remove photo" onClick={() => onRemove(p.id)} data-testid="dispatch-photo-rm">
+                  ×
+                </button>
+              )}
+            </span>
+          );
+        })}
+      </div>
+      {viewer !== null && <PhotoLightbox photos={photos} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} />}
+    </>
+  );
+}
+
+/** Full-screen photo viewer. Close with the X, a tap on the backdrop, or Escape; arrows page through. */
+function PhotoLightbox({ photos, index, onIndex, onClose }: { photos: LocationPhoto[]; index: number; onIndex: (i: number) => void; onClose: () => void }) {
+  const go = useCallback((d: number) => onIndex((index + d + photos.length) % photos.length), [index, photos.length, onIndex]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowRight") go(1);
+      else if (e.key === "ArrowLeft") go(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [go, onClose]);
+  const url = snowPhotoUrl(photos[index].name) ?? "";
+  return (
+    <div className={s.lightbox} role="dialog" aria-modal="true" aria-label="Location photo" onClick={onClose} data-testid="dispatch-lightbox">
+      <button type="button" className={s.lightboxClose} onClick={onClose} aria-label="Close photo" data-testid="dispatch-lightbox-close">
+        ×
+      </button>
+      {photos.length > 1 && (
+        <button type="button" className={`${s.lightboxNav} ${s.lightboxPrev}`} onClick={(e) => { e.stopPropagation(); go(-1); }} aria-label="Previous photo">
+          ‹
+        </button>
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className={s.lightboxImg} src={url} alt="Location reference" onClick={(e) => e.stopPropagation()} />
+      {photos.length > 1 && (
+        <button type="button" className={`${s.lightboxNav} ${s.lightboxNext}`} onClick={(e) => { e.stopPropagation(); go(1); }} aria-label="Next photo">
+          ›
+        </button>
+      )}
+      {photos.length > 1 && (
+        <span className={s.lightboxCount}>
+          {index + 1} / {photos.length}
+        </span>
+      )}
     </div>
   );
 }
