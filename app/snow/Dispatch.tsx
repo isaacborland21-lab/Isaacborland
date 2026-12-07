@@ -725,6 +725,16 @@ function RouteCard({
         <span className={s.progNums}>
           {prog.done}/{prog.total}
         </span>
+        <button
+          type="button"
+          className={`${s.routeDelBtn} ${confirmDel ? s.routeDelArmed : ""}`}
+          onClick={() => void removeRoute()}
+          data-testid="dispatch-del-route"
+          aria-label={`Delete route ${route.name}`}
+          title="Delete this route"
+        >
+          {confirmDel ? "Delete route?" : "🗑 Delete"}
+        </button>
       </div>
       <ProgressBar p={prog} />
 
@@ -804,9 +814,6 @@ function RouteCard({
           <div className={s.actions}>
             <button type="button" className={g.btn} disabled={importing || !paste.trim()} onClick={() => void importList()} data-testid="dispatch-import">
               {importing ? "Adding…" : "Add from list"}
-            </button>
-            <button type="button" className={`${g.btn} ${g.danger}`} onClick={() => void removeRoute()} data-testid="dispatch-del-route">
-              {confirmDel ? "Tap again to delete route" : "Delete route"}
             </button>
           </div>
         </div>
