@@ -53,3 +53,18 @@ export async function PUT(request: Request, { params }: Ctx) {
   if (up.error) return dbError(up.error.message);
   return NextResponse.json({ snow_types: types, geojson }, { headers: noStore });
 }
+
+/** Owner: delete the drawn map for one spot at one snow type. */
+export async function DELETE(request: Request, { params }: Ctx) {
+  const who = await requireDispatch(true);
+  if (isResponse(who)) return who;
+  const id = locId(params.id);
+  if (id === null) return fail("Location not found.", 404);
+  const type = cleanSnowType(new URL(request.url).searchParams.get("type"));
+  if (!type) return fail("Pick light, heavy, or 4\"+.", 400);
+
+  const db = getSupabaseAdmin();
+  const del = await db.from("snow_dispatch_location_plans").delete().eq("location_id", id).eq("snow_type", type);
+  if (del.error) return dbError(del.error.message);
+  return NextResponse.json({ snow_type: type, deleted: true }, { headers: noStore });
+}
