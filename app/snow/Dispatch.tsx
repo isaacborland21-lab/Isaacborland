@@ -591,10 +591,9 @@ function PlowPlanModal({
         // freehand drawing with pointer events (works for mouse and touch)
         const el = map.getContainer() as HTMLElement;
         let cur: { pts: [number, number][]; width: number; layer: { addLatLng: (ll: unknown) => void; options: { color: string } } } | null = null;
-        const at = (ev: PointerEvent) => {
-          const r = el.getBoundingClientRect();
-          return (map as { containerPointToLatLng: (p: unknown) => { lat: number; lng: number } }).containerPointToLatLng((L as { point: (x: number, y: number) => unknown }).point(ev.clientX - r.left, ev.clientY - r.top));
-        };
+        // Leaflet's own event→latlng mapping: accounts for the container's exact position, borders and
+        // page scroll, so the drawn line stays under the cursor/finger (manual rect math drifted).
+        const at = (ev: PointerEvent) => (map as { mouseEventToLatLng: (e: unknown) => { lat: number; lng: number } }).mouseEventToLatLng(ev);
         el.addEventListener("pointerdown", (ev) => {
           if (!drawModeRef.current) return;
           ev.preventDefault();
