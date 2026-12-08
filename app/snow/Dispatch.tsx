@@ -338,7 +338,6 @@ function LocationRow({
     }
   }
 
-  const canMap = !!pdfRouteId;
   return (
     <div className={`${s.locRow} ${loc.status === "done" ? s.locDone : ""}`} data-testid="dispatch-loc">
       <div
