@@ -113,24 +113,62 @@ async function decode(file: Blob): Promise<{ source: CanvasImageSource; width: n
 }
 
 /**
- * Shrinks a phone photo to at most 1600px on the long side and re-saves it as a JPEG. That keeps uploads
- * small on a weak signal (and under the host's request size limit) and strips the GPS data hidden in the file.
+ * About how big a stored photo should be. Every graffiti and job photo shares Supabase's free 1 GB, so photos are
+ * kept near 100 KB: plenty to show the wall and the tag, and room for years of photos rather than months.
+ */
+export const PHOTO_TARGET_BYTES = 100 * 1024;
+/** A photo a little over the target is kept as is rather than shrunk again (each pass costs detail and time). */
+const PHOTO_TARGET_SLACK = 1.15;
+const PHOTO_MAX_SIDE = 1600;
+/** Never smaller than this on the long side, so lettering on a busy wall stays readable. */
+const PHOTO_MIN_SIDE = 720;
+const PHOTO_HIGH_QUALITY = 0.82;
+const PHOTO_QUALITY = 0.66;
+const PHOTO_LOW_QUALITY = 0.55;
+
+/**
+ * Shrinks a phone photo to about 100 KB and re-saves it as a JPEG, upright (the phone's rotation is applied first).
+ * A simple scene already under the target keeps 1600px at high quality. A busy wall drops to medium quality and then
+ * to fewer pixels, sized from how far over the target it came out (JPEG size grows about with the pixel count), down
+ * to 720px on the long side. Re-saving also strips the hidden EXIF data; the tag's own location and time are read
+ * from the original file before this runs (see lib/exif.ts) and saved with the tag, so nothing the app uses is lost.
  */
 export async function shrinkPhoto(file: Blob): Promise<Blob> {
   const img = await decode(file);
   try {
     if (!img.width || !img.height) throw new Error("Could not read that photo. Try taking it again.");
-    for (const [max, quality] of [[1600, 0.82], [1280, 0.7], [960, 0.6]] as const) {
-      const scale = Math.min(1, max / Math.max(img.width, img.height));
+    const long = Math.max(img.width, img.height);
+    const encode = async (side: number, quality: number) => {
+      const scale = Math.min(1, side / long);
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("This browser can't process photos.");
       ctx.drawImage(img.source, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", quality));
-      if (blob && blob.size <= MAX_PHOTO_BYTES) return blob;
+      return new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", quality));
+    };
+    const fits = (b: Blob) => b.size <= PHOTO_TARGET_BYTES * PHOTO_TARGET_SLACK;
+
+    let side = Math.min(PHOTO_MAX_SIDE, long);
+    let best = await encode(side, PHOTO_HIGH_QUALITY);
+    if (!best) throw new Error("Could not read that photo. Try taking it again.");
+    if (!fits(best)) {
+      for (let pass = 0; pass < 4; pass++) {
+        const blob = await encode(side, PHOTO_QUALITY);
+        if (!blob) break;
+        if (blob.size < best.size) best = blob;
+        if (fits(blob) || side <= PHOTO_MIN_SIDE) break;
+        // aim a little under the target so the next pass lands inside it
+        side = Math.max(PHOTO_MIN_SIDE, Math.floor(side * Math.sqrt(PHOTO_TARGET_BYTES / blob.size) * 0.97));
+      }
+      if (!fits(best)) {
+        // a very busy wall even at the smallest size: give up a little quality rather than more pixels
+        const low = await encode(side, PHOTO_LOW_QUALITY);
+        if (low && low.size < best.size) best = low;
+      }
     }
+    if (best.size <= MAX_PHOTO_BYTES) return best;
     throw new Error("That photo is too large to upload.");
   } finally {
     img.done();
