@@ -478,6 +478,10 @@
 .sizeOn { outline: 2px solid var(--accent, #2b7); outline-offset: 1px; }
 .sizeDot { display: block; background: currentColor; border-radius: 50%; color: var(--text, #333); }
 .planBtn { background: #0a84ff; color: #fff; font-weight: 600; }
+.saveBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.applyLabel { font-size: 13px; color: var(--text-dim); font-weight: 600; }
+.applyChips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.saveBar > button:last-child { margin-left: auto; }
 
 /* per-storm inclusion chips on an owner location row */
 .stormRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }

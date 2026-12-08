@@ -506,6 +506,7 @@ function PlowPlanModal({
   onSaved: (type: SnowType, geojson: PlanGeojson) => void;
 }) {
   const [type, setType] = useState<SnowType>(dayType);
+  const [applyTo, setApplyTo] = useState<SnowType[]>([dayType]);
   const [color, setColor] = useState<string>(PLOW_COLORS[0]);
   const [width, setWidth] = useState<number>(DEFAULT_PLOW_WIDTH);
   const [drawMode, setDrawMode] = useState(false);
@@ -693,6 +694,7 @@ function PlowPlanModal({
     }
     setDrawMode(false);
     setType(t);
+    setApplyTo([t]);
     void loadType(t);
   }
 
@@ -714,14 +716,16 @@ function PlowPlanModal({
     setSaving(true);
     try {
       const geojson: PlanGeojson = { type: "FeatureCollection", features: featsRef.current.map((f) => f.feature) };
+      const types = applyTo.includes(type) ? applyTo : [type, ...applyTo];
       await apiJson(`/api/snow/dispatch/locations/${loc.id}/plan`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ snow_type: type, geojson }),
+        body: JSON.stringify({ snow_types: types, geojson }),
       });
       setDirty(false);
-      onSaved(type, geojson);
-      say(`Plow plan saved for ${SNOW_TYPE_LABEL[type].toLowerCase()} snow.`);
+      for (const t of types) onSaved(t, geojson);
+      const names = types.map((t) => SNOW_TYPE_LABEL[t].toLowerCase()).join(", ");
+      say(`Plow plan saved for ${names} snow.`);
     } catch (e) {
       say(errMsg(e));
     } finally {
@@ -797,13 +801,38 @@ function PlowPlanModal({
                 <button type="button" className={g.linkbtn} disabled={count === 0} onClick={clearAll}>
                   Clear
                 </button>
+              </div>
+            )}
+            {canEdit && (
+              <div className={s.saveBar}>
+                <span className={s.applyLabel}>Save for:</span>
+                <span className={s.applyChips} role="group" aria-label="Storm sizes this map covers">
+                  {SNOW_TYPES.map((t) => {
+                    const on = applyTo.includes(t) || t === type;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        className={`${s.stormChip} ${on ? s.stormOn : ""}`}
+                        aria-pressed={on}
+                        disabled={t === type}
+                        title={t === type ? "The storm you're editing is always included" : ""}
+                        onClick={() => setApplyTo((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))}
+                        data-testid={`dispatch-plan-apply-${t}`}
+                      >
+                        {on ? "✓ " : ""}
+                        {SNOW_TYPE_LABEL[t]}
+                      </button>
+                    );
+                  })}
+                </span>
                 <button type="button" className={g.btn} disabled={saving || !dirty} onClick={() => void save()} data-testid="dispatch-plan-save">
                   {saving ? "Saving…" : dirty ? "Save plan" : "Saved"}
                 </button>
               </div>
             )}
             {!canEdit && count === 0 && status === "ready" && <p className={s.pinLine}>No plow plan drawn for {SNOW_TYPE_LABEL[type].toLowerCase()} snow yet.</p>}
-            {canEdit && <p className={s.pinLine}>Pick a color and brush size, then drag on the map to highlight where to plow. Each snow type keeps its own plan.</p>}
+            {canEdit && <p className={s.pinLine}>Draw where to plow, then pick which storm sizes this map covers under “Save for”. Switch the tabs above to give a storm its own different map.</p>}
           </>
         )}
       </div>

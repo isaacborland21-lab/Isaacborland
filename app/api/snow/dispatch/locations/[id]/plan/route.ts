@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
-import { EMPTY_PLAN, cleanPlanGeojson, cleanSnowType } from "@/lib/snowDispatch";
+import { EMPTY_PLAN, cleanPlanGeojson, cleanSnowType, cleanSnowTypes } from "@/lib/snowDispatch";
 import { dbError, noStore, requireDispatch } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
@@ -24,21 +24,23 @@ export async function GET(request: Request, { params }: Ctx) {
   return NextResponse.json({ snow_type: type, geojson: res.data ? cleanPlanGeojson(res.data.geojson) : EMPTY_PLAN }, { headers: noStore });
 }
 
-/** Owner: save the drawing for one spot at one snow type. */
+/** Owner: save the drawing for one spot, for one or more snow types (so one map can cover several storms). */
 export async function PUT(request: Request, { params }: Ctx) {
   const who = await requireDispatch(true);
   if (isResponse(who)) return who;
   const id = locId(params.id);
   if (id === null) return fail("Location not found.", 404);
-  let body: { snow_type?: unknown; geojson?: unknown };
+  let body: { snow_type?: unknown; snow_types?: unknown; geojson?: unknown };
   try {
     body = await request.json();
   } catch {
     return fail("Invalid request.", 400);
   }
-  const type = cleanSnowType(body.snow_type);
-  if (!type) return fail("Pick light, heavy, or 4\"+.", 400);
+  // Accept a list (snow_types) or a single type (snow_type, kept for older callers).
+  const types = body.snow_types !== undefined ? cleanSnowTypes(body.snow_types) : [cleanSnowType(body.snow_type)].filter((t): t is NonNullable<typeof t> => t !== null);
+  if (types.length === 0) return fail("Pick at least one of light, heavy, or 4\"+.", 400);
   const geojson = cleanPlanGeojson(body.geojson);
+  const now = new Date().toISOString();
 
   const db = getSupabaseAdmin();
   const loc = await db.from("snow_dispatch_locations").select("id").eq("id", id).maybeSingle();
@@ -47,7 +49,7 @@ export async function PUT(request: Request, { params }: Ctx) {
 
   const up = await db
     .from("snow_dispatch_location_plans")
-    .upsert({ location_id: id, snow_type: type, geojson, updated_at: new Date().toISOString() }, { onConflict: "location_id,snow_type" });
+    .upsert(types.map((snow_type) => ({ location_id: id, snow_type, geojson, updated_at: now })), { onConflict: "location_id,snow_type" });
   if (up.error) return dbError(up.error.message);
-  return NextResponse.json({ snow_type: type, geojson }, { headers: noStore });
+  return NextResponse.json({ snow_types: types, geojson }, { headers: noStore });
 }
