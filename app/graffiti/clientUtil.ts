@@ -84,6 +84,10 @@ export function loadLeaflet(): Promise<LeafletNS> {
 export const TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 export const TILE_ATTRIBUTION = "&copy; OpenStreetMap";
 
+// Aerial imagery for drawing plow plans on the actual lot. Esri World Imagery is free and needs no key.
+export const SAT_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+export const SAT_ATTRIBUTION = "Imagery &copy; Esri";
+
 // ---------- Photos ----------
 
 async function decode(file: Blob): Promise<{ source: CanvasImageSource; width: number; height: number; done: () => void }> {

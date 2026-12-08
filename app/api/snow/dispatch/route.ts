@@ -3,7 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
 import { ROUTE_ID_RE } from "@/lib/snow";
 import { cleanRouteName } from "@/lib/snowDispatch";
-import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, noStore, requireDispatch, toLocation, toRoute } from "@/lib/snowDispatchServer";
+import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, loadPlanTypes, loadPlans, loadSnowType, noStore, requireDispatch, toLocation, toRoute } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -25,18 +25,21 @@ export async function GET() {
   const allRoutes = (routesRes.data ?? []).map(toRoute);
   const rows = locsRes.data ?? [];
 
-  // Crew only sees its own spots, so only load photos for the rows we're actually returning.
+  // Crew only sees its own spots, so only load extras for the rows we're actually returning.
   const visible = who.owner ? rows : rows.filter((r) => (r as { assigned_to?: string }).assigned_to === who.userId);
-  const photos = await loadLocationPhotos(db, visible.map((r) => Number((r as { id: unknown }).id)));
-  const toLoc = (r: Record<string, unknown>) => toLocation(r, who.userId, photos.get(Number(r.id)) ?? []);
+  const ids = visible.map((r) => Number((r as { id: unknown }).id));
+  const snowType = await loadSnowType(db);
+  const [photos, plans, planTypes] = await Promise.all([loadLocationPhotos(db, ids), loadPlans(db, ids, snowType), loadPlanTypes(db, ids)]);
+  const toLoc = (r: Record<string, unknown>) =>
+    toLocation(r, who.userId, photos.get(Number(r.id)) ?? [], plans.get(Number(r.id)) ?? null, planTypes.get(Number(r.id)) ?? []);
 
   if (who.owner) {
     const crew = await loadCrew();
-    return NextResponse.json({ routes: allRoutes, locations: rows.map(toLoc), crew, owner: true, canManage: true }, { headers: noStore });
+    return NextResponse.json({ routes: allRoutes, locations: rows.map(toLoc), crew, owner: true, canManage: true, snowType }, { headers: noStore });
   }
   const mine = visible.map(toLoc);
   const routeIds = new Set(mine.map((l) => l.route_id));
-  return NextResponse.json({ routes: allRoutes.filter((r) => routeIds.has(r.id)), locations: mine, crew: [], owner: false, canManage: false }, { headers: noStore });
+  return NextResponse.json({ routes: allRoutes.filter((r) => routeIds.has(r.id)), locations: mine, crew: [], owner: false, canManage: false, snowType }, { headers: noStore });
 }
 
 /** Owner: create a dispatch route (a named group of locations), optionally tied to a route PDF. */

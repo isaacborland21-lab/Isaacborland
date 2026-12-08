@@ -429,6 +429,23 @@
 .modalClose { width: 36px; height: 36px; border: none; background: none; font-size: 26px; line-height: 1; color: var(--text-dim); cursor: pointer; border-radius: 8px; }
 .modalClose:hover { background: var(--surface-2, rgba(0,0,0,0.06)); }
 .modalCard .actions { margin-top: 12px; }
+.modalWide { max-width: 720px; }
+
+/* plow-plan drawing editor */
+.planMap { width: 100%; height: 58vh; min-height: 320px; border-radius: 10px; overflow: hidden; margin: 6px 0; touch-action: none; }
+.planTabs { display: inline-flex; border: 1px solid var(--surface-border); border-radius: 999px; overflow: hidden; margin-bottom: 4px; align-self: flex-start; }
+.planTabs button { background: none; border: 0; padding: 6px 14px; min-height: 36px; font: inherit; font-size: 13px; color: var(--text-dim); cursor: pointer; }
+.planTabs button + button { border-left: 1px solid var(--surface-border); }
+.planTools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.swatches { display: inline-flex; gap: 6px; align-items: center; }
+.swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--surface-border); cursor: pointer; padding: 0; }
+.swatchOn { outline: 3px solid var(--accent, #2b7); outline-offset: 1px; }
+.planBtn { background: #0a84ff; color: #fff; font-weight: 600; }
+
+/* today's snow type */
+.dayRow { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; }
+.dayLabel { font-size: 13px; color: var(--text-dim); font-weight: 600; }
+.dayBadge { font-size: 13px; font-weight: 600; color: var(--accent, #2b7); background: color-mix(in srgb, var(--accent, #2b7) 12%, transparent); padding: 3px 10px; border-radius: 999px; }
 
 /* owner Board / Work view toggle */
 .viewToggle { display: inline-flex; border: 1px solid var(--surface-border); border-radius: 999px; overflow: hidden; }
