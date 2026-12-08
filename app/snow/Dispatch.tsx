@@ -23,12 +23,49 @@ import {
   SNOW_TYPE_LABEL,
   STATUS_LABEL,
   SnowType,
+  fmtDuration,
   isActiveForType,
   progressOf,
   sortByPosition,
   sortForCrew,
+  spotElapsedMs,
+  totalDoneMs,
 } from "@/lib/snowDispatch";
 import { errMsg } from "./pdf";
+
+/** Re-renders every 30s while enabled, so live "in progress" timers tick up. */
+function useNow(enabled: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [enabled]);
+  return now;
+}
+
+/** Clock time like "2:14 PM". */
+function clockTime(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
+}
+
+/** A small ⏱ chip: live elapsed while in progress, final worked time once done. */
+function TimeChip({ loc, now }: { loc: DispatchLocation; now: number }) {
+  const ms = spotElapsedMs(loc, now);
+  if (ms === null) return null;
+  const label = fmtDuration(ms);
+  if (!label) return null;
+  const live = loc.status === "in_progress";
+  return (
+    <span className={`${s.timeChip} ${live ? s.timeLive : s.timeDone}`} title={live ? "Time since Start (still going)" : "Time from Start to Done"} data-testid="dispatch-time">
+      ⏱ {label}
+      {live ? "…" : ""}
+    </span>
+  );
+}
 
 // Snow dispatch: assign plow locations to crew and track what's done. Lives in the Snow tab.
 // Crew see "My snow list" — their spots, tap Start / Done, open the map. The owner sees the whole board:
@@ -106,6 +143,7 @@ export default function Dispatch({
   // the owner can collapse the board; crew always see their list
   const owner = board?.owner ?? isOwner;
   const locById = useMemo(() => new Map((board?.locations ?? []).map((l) => [l.id, l])), [board]);
+  const now = useNow(active);
 
   function patchLocation(next: DispatchLocation) {
     setBoard((b) => (b ? { ...b, locations: b.locations.map((l) => (l.id === next.id ? next : l)) } : b));
@@ -151,7 +189,7 @@ export default function Dispatch({
   if (!board) return isOwner ? <p className={g.empty}>Loading the snow list…</p> : null;
 
   if (!owner) {
-    return <CrewList board={board} here={here} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />;
+    return <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />;
   }
 
   return (
@@ -191,11 +229,11 @@ export default function Dispatch({
       </div>
 
       {view === "work" ? (
-        <CrewList board={board} here={here} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
+        <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
       ) : view === "manage" ? (
         <>
           <p className={s.progSub}>Set up routes and spots — add, edit, pin, photos, plow plans, link a map.</p>
-          <OwnerBoard board={board} here={here} onReload={load} onPatch={patchLocation} say={say} locById={locById} />
+          <OwnerBoard board={board} here={here} now={now} onReload={load} onPatch={patchLocation} say={say} locById={locById} />
         </>
       ) : (
         <>
@@ -222,6 +260,7 @@ function fmtTo(here: Here, l: DispatchLocation): string {
 function CrewList({
   board,
   here,
+  now,
   onPatch,
   say,
   toast,
@@ -232,6 +271,7 @@ function CrewList({
 }: {
   board: Board;
   here: Here;
+  now: number;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
   toast: string | null;
@@ -278,6 +318,7 @@ function CrewList({
               key={l.id}
               loc={l}
               dist={fmtTo(here, l)}
+              now={now}
               routeLabel={routeName.get(l.route_id) ?? ""}
               onPatch={onPatch}
               say={say}
@@ -301,6 +342,7 @@ function CrewList({
 function LocationRow({
   loc,
   dist,
+  now,
   onPatch,
   say,
   showAssignee,
@@ -309,6 +351,7 @@ function LocationRow({
 }: {
   loc: DispatchLocation;
   dist: string;
+  now: number;
   routeLabel: string;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
@@ -361,6 +404,7 @@ function LocationRow({
         <span className={s.locName}>{loc.name}</span>
         <span className={s.locMetaInline}>
           {showAssignee && loc.assigned_name && <span className={s.locWho}>{loc.assigned_name}</span>}
+          <TimeChip loc={loc} now={now} />
           {dist && <span className={s.locDist}>{dist}</span>}
         </span>
         <span className={s.locQuick} onClick={(e) => e.stopPropagation()}>
@@ -384,7 +428,20 @@ function LocationRow({
 
       {open && (
         <div className={s.locBody} data-testid="dispatch-loc-body">
-          {loc.status === "done" && loc.done_by_name && <p className={s.locWho}>Done by {loc.done_by_name}</p>}
+          {loc.status === "in_progress" && loc.started_at && (
+            <p className={s.locWho}>
+              Started {clockTime(loc.started_at)}
+              {loc.started_by_name ? ` by ${loc.started_by_name}` : ""} · {fmtDuration(spotElapsedMs(loc, now) ?? 0)} so far
+            </p>
+          )}
+          {loc.status === "done" && loc.done_at && (
+            <p className={s.locWho}>
+              {loc.started_at ? `${clockTime(loc.started_at)} → ` : ""}
+              {clockTime(loc.done_at)}
+              {loc.done_by_name ? ` · done by ${loc.done_by_name}` : ""}
+              {spotElapsedMs(loc, now) ? ` · took ${fmtDuration(spotElapsedMs(loc, now) ?? 0)}` : ""}
+            </p>
+          )}
           {loc.address && (
             <a className={s.locAddr} href={mapsLink(loc)} target="_blank" rel="noreferrer">
               📍 {loc.address}
@@ -1226,6 +1283,7 @@ function AddLocationForm({ route, onReload, say }: { route: DispatchRoute; onRel
 function OwnerBoard({
   board,
   here,
+  now,
   onReload,
   onPatch,
   say,
@@ -1233,6 +1291,7 @@ function OwnerBoard({
 }: {
   board: Board;
   here: Here;
+  now: number;
   onReload: () => Promise<void>;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
@@ -1279,7 +1338,7 @@ function OwnerBoard({
       )}
 
       {sortByPosition(board.routes).map((route) => (
-        <RouteCard key={route.id} route={route} board={board} here={here} onReload={onReload} onPatch={onPatch} say={say} />
+        <RouteCard key={route.id} route={route} board={board} here={here} now={now} onReload={onReload} onPatch={onPatch} say={say} />
       ))}
 
       <div className={s.box}>
@@ -1300,6 +1359,7 @@ function RouteCard({
   route,
   board,
   here,
+  now,
   onReload,
   onPatch,
   say,
@@ -1307,6 +1367,7 @@ function RouteCard({
   route: DispatchRoute;
   board: Board;
   here: Here;
+  now: number;
   onReload: () => Promise<void>;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
@@ -1318,6 +1379,7 @@ function RouteCard({
   const [confirmDel, setConfirmDel] = useState(false);
   const locs = useMemo(() => sortByPosition(board.locations.filter((l) => l.route_id === route.id)), [board.locations, route.id]);
   const prog = progressOf(locs);
+  const routeTotal = totalDoneMs(locs);
 
   async function assignAll(crewId: string) {
     setAssigning(true);
@@ -1409,6 +1471,11 @@ function RouteCard({
         </button>
       </div>
       <ProgressBar p={prog} />
+      {routeTotal > 0 && (
+        <p className={s.routeTotalLine} data-testid="dispatch-route-total">
+          ⏱ {fmtDuration(routeTotal)} of plowing logged on this route
+        </p>
+      )}
 
       <div className={s.assignRow}>
         <label className={g.lbl} htmlFor={`disp-assign-${route.id}`}>
@@ -1443,7 +1510,7 @@ function RouteCard({
       {expanded && (
         <div className={s.locList}>
           {locs.map((l) => (
-            <OwnerLocationRow key={l.id} loc={l} board={board} here={here} onReload={onReload} onPatch={onPatch} say={say} />
+            <OwnerLocationRow key={l.id} loc={l} board={board} here={here} now={now} onReload={onReload} onPatch={onPatch} say={say} />
           ))}
           <AddLocationForm route={route} onReload={onReload} say={say} />
 
@@ -1473,6 +1540,7 @@ function OwnerLocationRow({
   loc,
   board,
   here,
+  now,
   onReload,
   onPatch,
   say,
@@ -1480,6 +1548,7 @@ function OwnerLocationRow({
   loc: DispatchLocation;
   board: Board;
   here: Here;
+  now: number;
   onReload: () => Promise<void>;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
@@ -1608,6 +1677,7 @@ function OwnerLocationRow({
       <div className={s.ownerLocTop}>
         <span className={`${s.stChip} ${statusClass[loc.status]}`}>{STATUS_LABEL[loc.status]}</span>
         <span className={s.locName}>{loc.name}</span>
+        <TimeChip loc={loc} now={now} />
       </div>
       {loc.address && (
         <a className={s.locAddr} href={mapsLink(loc)} target="_blank" rel="noreferrer">

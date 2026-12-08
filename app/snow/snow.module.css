@@ -396,6 +396,10 @@
 .locQuick { display: flex; gap: 6px; flex: 0 0 auto; }
 .locQuick button { min-height: 40px; padding: 6px 14px; }
 .locBody { display: grid; gap: 6px; padding: 2px 0 4px 20px; }
+.timeChip { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.timeLive { background: rgba(43, 125, 233, 0.14); color: var(--accent, #2b7de9); }
+.timeDone { background: var(--surface-2, rgba(127, 127, 127, 0.14)); color: var(--text-dim); }
+.routeTotalLine { margin: 4px 0 0; font-size: 12.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .locMain { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .locName { overflow-wrap: anywhere; }
 .locMeta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-dim); }
