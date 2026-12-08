@@ -417,6 +417,11 @@
 .assignRow select { flex: 1 1 160px; min-height: 48px; }
 .assignRow button { min-height: 48px; }
 
+.assignWrap { display: grid; gap: 10px; }
+.assignSpot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--surface-border); }
+.assignSpot .locName { flex: 1 1 120px; font-size: 14px; }
+.assignSpot select { flex: 1 1 150px; min-height: 44px; }
+
 .locList { margin-top: 10px; display: grid; gap: 2px; }
 .ownerLoc { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid var(--surface-border); }
 .ownerLocTop { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }

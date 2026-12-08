@@ -61,8 +61,7 @@ export default function Dispatch({
 }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"board" | "work">("board");
+  const [view, setView] = useState<"assign" | "work" | "manage">("assign");
   const [toast, setToast] = useState<string | null>(null);
   const loadedOnce = useRef(false);
 
@@ -151,11 +150,14 @@ export default function Dispatch({
         <h3>Dispatch board</h3>
         <span className={s.headActions}>
           <span className={s.viewToggle} role="group" aria-label="View">
-            <button type="button" className={view === "board" ? s.viewOn : ""} aria-pressed={view === "board"} onClick={() => setView("board")} data-testid="dispatch-view-board">
-              Board
+            <button type="button" className={view === "assign" ? s.viewOn : ""} aria-pressed={view === "assign"} onClick={() => setView("assign")} data-testid="dispatch-view-assign">
+              Assign
             </button>
             <button type="button" className={view === "work" ? s.viewOn : ""} aria-pressed={view === "work"} onClick={() => setView("work")} data-testid="dispatch-view-work">
-              Work view
+              Work
+            </button>
+            <button type="button" className={view === "manage" ? s.viewOn : ""} aria-pressed={view === "manage"} onClick={() => setView("manage")} data-testid="dispatch-view-manage">
+              Manage
             </button>
           </span>
           <button type="button" className={g.linkbtn} onClick={() => void load()} data-testid="dispatch-refresh">
@@ -177,16 +179,15 @@ export default function Dispatch({
 
       {view === "work" ? (
         <CrewList board={board} here={here} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
+      ) : view === "manage" ? (
+        <>
+          <p className={s.progSub}>Set up routes and spots — add, edit, pin, photos, plow plans, link a map.</p>
+          <OwnerBoard board={board} pdfRoutes={pdfRoutes} here={here} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />
+        </>
       ) : (
         <>
           <BoardSummary board={board} />
-          <div className={s.sectionHead}>
-            <span className={s.progSub}>Assign crew, add spots, link maps</span>
-            <button type="button" className={g.linkbtn} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-              {open ? "Hide routes" : "Show routes"}
-            </button>
-          </div>
-          {open && <OwnerBoard board={board} pdfRoutes={pdfRoutes} here={here} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />}
+          <AssignView board={board} onPatch={patchLocation} onReload={load} say={say} />
         </>
       )}
       {toast && (
@@ -408,6 +409,148 @@ function BoardSummary({ board }: { board: Board }) {
         </span>
       </div>
       <ProgressBar p={prog} />
+    </div>
+  );
+}
+
+// ---------------- assign: who goes where ----------------
+
+const JSON_H = { "Content-Type": "application/json" };
+
+function AssignView({ board, onPatch, onReload, say }: { board: Board; onPatch: (l: DispatchLocation) => void; onReload: () => Promise<void>; say: (m: string) => void }) {
+  const groups = sortByPosition(board.routes).map((r) => ({ route: r, locs: sortByPosition(board.locations.filter((l) => l.route_id === r.id)) }));
+  if (groups.length === 0) return <p className={g.empty}>No routes yet. Add them under the Manage tab.</p>;
+  return (
+    <div className={s.assignWrap} data-testid="dispatch-assign">
+      {groups.map(({ route, locs }) => (
+        <AssignRouteBlock key={route.id} route={route} locs={locs} crew={board.crew} onPatch={onPatch} onReload={onReload} say={say} />
+      ))}
+    </div>
+  );
+}
+
+function AssignRouteBlock({
+  route,
+  locs,
+  crew,
+  onPatch,
+  onReload,
+  say,
+}: {
+  route: DispatchRoute;
+  locs: DispatchLocation[];
+  crew: Crew[];
+  onPatch: (l: DispatchLocation) => void;
+  onReload: () => Promise<void>;
+  say: (m: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const prog = progressOf(locs);
+
+  async function assignAll(crewId: string) {
+    setBusy(true);
+    try {
+      const c = crew.find((x) => x.id === crewId) ?? null;
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ assign: crewId || null, assign_name: c?.name ?? null }) });
+      await onReload();
+      say(crewId ? `${route.name} given to ${c?.name ?? "crew"}.` : `${route.name} unassigned.`);
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function split() {
+    setBusy(true);
+    try {
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ balance: crew }) });
+      await onReload();
+      say(`${route.name} split across ${crew.length} crew.`);
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={s.box}>
+      <div className={s.routeTitle}>
+        <h4>{route.name}</h4>
+        <span className={s.progNums}>
+          {prog.done}/{prog.total}
+        </span>
+      </div>
+      {crew.length === 0 ? (
+        <p className={s.pinLine}>No crew have snow access yet.</p>
+      ) : (
+        <div className={s.assignRow}>
+          <select
+            aria-label={`Assign all of ${route.name}`}
+            disabled={busy}
+            value=""
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === "__unassign__") void assignAll("");
+              else if (v) void assignAll(v);
+            }}
+            data-testid="dispatch-assign-route"
+          >
+            <option value="">Assign whole route to…</option>
+            {crew.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+            <option value="__unassign__">— Unassign all —</option>
+          </select>
+          {crew.length > 1 && (
+            <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void split()} data-testid="dispatch-split">
+              Split evenly
+            </button>
+          )}
+        </div>
+      )}
+      {locs.length === 0 ? (
+        <p className={s.pinLine}>No spots yet — add them under the Manage tab.</p>
+      ) : (
+        locs.map((l) => <AssignSpot key={l.id} loc={l} crew={crew} onPatch={onPatch} say={say} />)
+      )}
+    </div>
+  );
+}
+
+function AssignSpot({ loc, crew, onPatch, say }: { loc: DispatchLocation; crew: Crew[]; onPatch: (l: DispatchLocation) => void; say: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  async function assign(crewId: string) {
+    setBusy(true);
+    try {
+      const c = crew.find((x) => x.id === crewId) ?? null;
+      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
+        method: "PUT",
+        headers: JSON_H,
+        body: JSON.stringify({ assigned_to: crewId || null, assigned_name: c?.name ?? null }),
+      });
+      onPatch({ ...location, photos: loc.photos, plan: loc.plan, plan_types: loc.plan_types });
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className={s.assignSpot} data-testid="dispatch-assign-spot">
+      <span className={`${s.stChip} ${statusClass[loc.status]}`}>{STATUS_LABEL[loc.status]}</span>
+      <span className={s.locName}>{loc.name}</span>
+      <select aria-label={`Assign ${loc.name}`} disabled={busy} value={loc.assigned_to ?? ""} onChange={(e) => void assign(e.target.value)} data-testid="dispatch-assign-one">
+        <option value="">Unassigned</option>
+        {crew.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
