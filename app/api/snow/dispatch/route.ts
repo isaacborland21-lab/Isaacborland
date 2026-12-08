@@ -25,10 +25,11 @@ export async function GET() {
   const allRoutes = (routesRes.data ?? []).map(toRoute);
   const rows = locsRes.data ?? [];
 
-  // Crew only sees its own spots, so only load extras for the rows we're actually returning.
-  const visible = who.owner ? rows : rows.filter((r) => (r as { assigned_to?: string }).assigned_to === who.userId);
-  const ids = visible.map((r) => Number((r as { id: unknown }).id));
   const snowType = await loadSnowType(db);
+  // Crew only sees its own spots that are plowed in today's storm; the owner sees everything (and edits it).
+  const inToday = (r: Record<string, unknown>) => !(Array.isArray(r.inactive_types) ? r.inactive_types : []).includes(snowType);
+  const visible = who.owner ? rows : rows.filter((r) => (r as { assigned_to?: string }).assigned_to === who.userId && inToday(r));
+  const ids = visible.map((r) => Number((r as { id: unknown }).id));
   const [photos, plans, planTypes] = await Promise.all([loadLocationPhotos(db, ids), loadPlans(db, ids, snowType), loadPlanTypes(db, ids)]);
   const toLoc = (r: Record<string, unknown>) =>
     toLocation(r, who.userId, photos.get(Number(r.id)) ?? [], plans.get(Number(r.id)) ?? null, planTypes.get(Number(r.id)) ?? []);

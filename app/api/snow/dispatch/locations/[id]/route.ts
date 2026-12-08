@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
-import { StatusAction, applyStatus, cleanAddress, cleanLocName, cleanNotes, cleanPage, cleanPin } from "@/lib/snowDispatch";
+import { StatusAction, applyStatus, cleanAddress, cleanLocName, cleanNotes, cleanPage, cleanPin, cleanSnowTypes } from "@/lib/snowDispatch";
 import { LOC_COLS, dbError, noStore, requireDispatch, toLocation } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
@@ -67,6 +67,7 @@ export async function PUT(request: Request, { params }: Ctx) {
   if (has("pdf_page")) patch.pdf_page = cleanPage(body.pdf_page);
   if (has("notes")) patch.notes = cleanNotes(body.notes);
   if (has("address")) patch.address = cleanAddress(body.address);
+  if (has("inactive_types")) patch.inactive_types = cleanSnowTypes(body.inactive_types);
   if (has("position") && Number.isFinite(Number(body.position))) patch.position = Math.max(0, Math.round(Number(body.position)));
   if (has("route_id") && Number.isInteger(Number(body.route_id))) patch.route_id = Number(body.route_id);
   if (has("assigned_to")) {

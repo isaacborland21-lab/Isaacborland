@@ -29,6 +29,7 @@ create table if not exists public.snow_dispatch_locations (
   position        integer not null default 0,
   notes           text,
   address         text,                              -- optional street address (may be geocoded to lat/lng)
+  inactive_types  text[] not null default '{}',      -- snow types this spot is skipped for (empty = every storm)
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now()
 );

@@ -3,7 +3,7 @@ import { currentUser } from "@/lib/currentUser";
 import { NextResponse } from "next/server";
 import { PublicMetadata } from "@/lib/supabaseAdmin";
 import { Db, displayName, fail } from "@/lib/graffitiServer";
-import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, PlanGeojson, SnowType, canManageDispatch, cleanPlanGeojson, cleanSnowType } from "@/lib/snowDispatch";
+import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, PlanGeojson, SnowType, canManageDispatch, cleanPlanGeojson, cleanSnowType, cleanSnowTypes } from "@/lib/snowDispatch";
 import { SNOW_BUCKET, canUseSnow } from "@/lib/snow";
 
 // Server-only helpers for the Snow dispatch API routes. Never import from a client component.
@@ -13,7 +13,7 @@ export const SNOW_PHOTO_BUCKET = SNOW_BUCKET;
 
 export const ROUTE_COLS = "id, name, position, pdf_route_id, created_at";
 export const LOC_COLS =
-  "id, route_id, name, lat, lng, pdf_page, assigned_to, assigned_name, status, started_at, started_by_name, done_at, done_by_name, position, notes, address";
+  "id, route_id, name, lat, lng, pdf_page, assigned_to, assigned_name, status, started_at, started_by_name, done_at, done_by_name, position, notes, address, inactive_types";
 export const LOC_PHOTO_COLS = "id, location_id, name, position, created_at";
 
 export type DispatchWho = { userId: string; owner: boolean; name: string };
@@ -86,6 +86,7 @@ export function toLocation(
     pdf_page: num(r.pdf_page),
     position: Number(r.position ?? 0),
     address: (r.address as string | null) ?? null,
+    inactive_types: cleanSnowTypes((row as { inactive_types?: unknown }).inactive_types),
     mine: !!r.assigned_to && r.assigned_to === userId,
     photos,
     plan,
