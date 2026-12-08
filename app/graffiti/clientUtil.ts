@@ -59,17 +59,37 @@ export function loadLeaflet(): Promise<LeafletNS> {
   if (w.L) return Promise.resolve(w.L);
   if (leafletPromise) return leafletPromise;
   leafletPromise = new Promise<LeafletNS>((resolve, reject) => {
+    // Resolve only once BOTH the stylesheet and the script are in. If the map is created before
+    // Leaflet's CSS applies, its panes are mis-positioned and clicks/drawing land off the cursor.
+    let cssDone = false;
+    let jsDone = false;
+    const settle = () => {
+      if (!cssDone || !jsDone) return;
+      if (w.L) resolve(w.L);
+      else reject(new Error("The map library did not start."));
+    };
     const css = document.createElement("link");
     css.rel = "stylesheet";
     css.href = `${LEAFLET}.css`;
     css.integrity = LEAFLET_CSS_SRI;
     css.crossOrigin = "";
+    css.onload = () => {
+      cssDone = true;
+      settle();
+    };
+    css.onerror = () => {
+      cssDone = true;
+      settle();
+    }; // a missing stylesheet shouldn't hang the map forever
     document.head.appendChild(css);
     const js = document.createElement("script");
     js.src = `${LEAFLET}.js`;
     js.integrity = LEAFLET_JS_SRI;
     js.crossOrigin = "";
-    js.onload = () => (w.L ? resolve(w.L) : reject(new Error("The map library did not start.")));
+    js.onload = () => {
+      jsDone = true;
+      settle();
+    };
     js.onerror = () => {
       leafletPromise = null; // allow a retry
       css.remove();

@@ -628,7 +628,14 @@ function PlowPlanModal({
         el.addEventListener("pointerup", finish);
         el.addEventListener("pointercancel", finish);
 
-        setTimeout(() => (map as { invalidateSize: () => void }).invalidateSize(), 60);
+        // Resync the map to its real size once the modal has painted; a map sized before layout settles
+        // maps clicks to the wrong spot. Double rAF runs after the browser has laid the modal out.
+        const resize = () => (map as { invalidateSize: (o?: unknown) => void }).invalidateSize({ animate: false });
+        requestAnimationFrame(() => requestAnimationFrame(resize));
+        if (typeof ResizeObserver !== "undefined") {
+          const ro = new ResizeObserver(() => resize());
+          ro.observe(el);
+        }
       } catch (e) {
         if (!cancelled) {
           setStatus("error");
@@ -644,12 +651,14 @@ function PlowPlanModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // while drawing, the map must not pan under the finger
+  // while drawing, the map must not pan under the finger; also resync size so lines land under the cursor
   useEffect(() => {
-    const map = mapRef.current as { dragging?: { enable: () => void; disable: () => void } } | null;
+    const map = mapRef.current as { dragging?: { enable: () => void; disable: () => void }; invalidateSize?: (o?: unknown) => void } | null;
     if (!map?.dragging) return;
-    if (drawMode) map.dragging.disable();
-    else map.dragging.enable();
+    if (drawMode) {
+      map.invalidateSize?.({ animate: false });
+      map.dragging.disable();
+    } else map.dragging.enable();
   }, [drawMode, status]);
 
   useEffect(() => {
