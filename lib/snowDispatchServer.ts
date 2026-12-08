@@ -3,7 +3,7 @@ import { currentUser } from "@/lib/currentUser";
 import { NextResponse } from "next/server";
 import { PublicMetadata } from "@/lib/supabaseAdmin";
 import { Db, displayName, fail } from "@/lib/graffitiServer";
-import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, canManageDispatch } from "@/lib/snowDispatch";
+import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, PlanGeojson, SnowType, canManageDispatch, cleanPlanGeojson, cleanSnowType } from "@/lib/snowDispatch";
 import { SNOW_BUCKET, canUseSnow } from "@/lib/snow";
 
 // Server-only helpers for the Snow dispatch API routes. Never import from a client component.
@@ -68,7 +68,13 @@ export function toRoute(row: Record<string, unknown>): DispatchRoute {
   return { id: Number(r.id), name: String(r.name), position: Number(r.position ?? 0), pdf_route_id: (r.pdf_route_id as string | null) ?? null, created_at: String(r.created_at) };
 }
 
-export function toLocation(row: Record<string, unknown>, userId: string, photos: LocationPhoto[] = []): DispatchLocation {
+export function toLocation(
+  row: Record<string, unknown>,
+  userId: string,
+  photos: LocationPhoto[] = [],
+  plan: PlanGeojson | null = null,
+  plan_types: SnowType[] = [],
+): DispatchLocation {
   const r = row as unknown as DispatchLocation;
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   return {
@@ -82,7 +88,41 @@ export function toLocation(row: Record<string, unknown>, userId: string, photos:
     address: (r.address as string | null) ?? null,
     mine: !!r.assigned_to && r.assigned_to === userId,
     photos,
+    plan,
+    plan_types,
   };
+}
+
+/** The day's current snow type (owner-set). Defaults to "light" when unset. */
+export async function loadSnowType(db: Db): Promise<SnowType> {
+  const res = await db.from("snow_dispatch_settings").select("value").eq("key", "current_snow_type").maybeSingle();
+  return (!res.error && cleanSnowType(res.data?.value)) || "light";
+}
+
+/** Plans for a set of locations at one snow type (the drawing the crew follows), grouped by location id. */
+export async function loadPlans(db: Db, locationIds: number[], type: SnowType): Promise<Map<number, PlanGeojson>> {
+  const byLoc = new Map<number, PlanGeojson>();
+  if (locationIds.length === 0) return byLoc;
+  const res = await db.from("snow_dispatch_location_plans").select("location_id, geojson").in("location_id", locationIds).eq("snow_type", type);
+  if (res.error || !res.data) return byLoc;
+  for (const row of res.data) byLoc.set(Number((row as Record<string, unknown>).location_id), cleanPlanGeojson((row as Record<string, unknown>).geojson));
+  return byLoc;
+}
+
+/** Which snow types each location already has a saved plan for, grouped by location id. */
+export async function loadPlanTypes(db: Db, locationIds: number[]): Promise<Map<number, SnowType[]>> {
+  const byLoc = new Map<number, SnowType[]>();
+  if (locationIds.length === 0) return byLoc;
+  const res = await db.from("snow_dispatch_location_plans").select("location_id, snow_type").in("location_id", locationIds);
+  if (res.error || !res.data) return byLoc;
+  for (const row of res.data) {
+    const locId = Number((row as Record<string, unknown>).location_id);
+    const t = cleanSnowType((row as Record<string, unknown>).snow_type);
+    if (!t) continue;
+    const list = byLoc.get(locId) ?? byLoc.set(locId, []).get(locId)!;
+    list.push(t);
+  }
+  return byLoc;
 }
 
 export function toLocationPhoto(row: Record<string, unknown>): LocationPhoto {

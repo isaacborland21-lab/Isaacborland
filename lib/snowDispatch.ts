@@ -11,6 +11,57 @@ export const DISPATCH_STATUSES = ["todo", "in_progress", "done"] as const;
 export type DispatchStatus = (typeof DISPATCH_STATUSES)[number];
 export const STATUS_LABEL: Record<DispatchStatus, string> = { todo: "To do", in_progress: "In progress", done: "Done" };
 
+// Snow conditions drive which plow plan the crew sees. The owner sets the current one for the day.
+export const SNOW_TYPES = ["light", "heavy", "deep"] as const;
+export type SnowType = (typeof SNOW_TYPES)[number];
+export const SNOW_TYPE_LABEL: Record<SnowType, string> = { light: "Light", heavy: "Heavy", deep: '4"+' };
+export function cleanSnowType(v: unknown): SnowType | null {
+  return typeof v === "string" && (SNOW_TYPES as readonly string[]).includes(v) ? (v as SnowType) : null;
+}
+
+// A plow plan is a GeoJSON FeatureCollection of lines/polygons drawn on the aerial map, each carrying a
+// stroke color. Kept small and sanitized so a stored plan can't carry anything unexpected.
+export type PlanFeature = {
+  type: "Feature";
+  geometry: { type: "LineString"; coordinates: [number, number][] } | { type: "Polygon"; coordinates: [number, number][][] };
+  properties: { color: string };
+};
+export type PlanGeojson = { type: "FeatureCollection"; features: PlanFeature[] };
+export const EMPTY_PLAN: PlanGeojson = { type: "FeatureCollection", features: [] };
+export const PLOW_COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#0a84ff", "#ffffff", "#000000"] as const;
+export const MAX_PLAN_FEATURES = 60;
+export const MAX_PLAN_POINTS = 2000; // per feature
+
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+function cleanCoord(c: unknown): [number, number] | null {
+  if (!Array.isArray(c) || c.length < 2) return null;
+  const lng = Number(c[0]);
+  const lat = Number(c[1]);
+  if (!Number.isFinite(lng) || !Number.isFinite(lat) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return [lng, lat];
+}
+
+/** Validate and trim a drawn plan to a safe shape. Returns EMPTY_PLAN for anything unusable. */
+export function cleanPlanGeojson(v: unknown): PlanGeojson {
+  const fc = v as { type?: unknown; features?: unknown };
+  if (!fc || fc.type !== "FeatureCollection" || !Array.isArray(fc.features)) return EMPTY_PLAN;
+  const out: PlanFeature[] = [];
+  for (const raw of fc.features.slice(0, MAX_PLAN_FEATURES)) {
+    const f = raw as { geometry?: { type?: unknown; coordinates?: unknown }; properties?: { color?: unknown } };
+    const color = typeof f?.properties?.color === "string" && COLOR_RE.test(f.properties.color) ? f.properties.color : "#ff3b30";
+    const gt = f?.geometry?.type;
+    if (gt === "LineString") {
+      const pts = (Array.isArray(f.geometry!.coordinates) ? f.geometry!.coordinates : []).slice(0, MAX_PLAN_POINTS).map(cleanCoord).filter((p): p is [number, number] => p !== null);
+      if (pts.length >= 2) out.push({ type: "Feature", geometry: { type: "LineString", coordinates: pts }, properties: { color } });
+    } else if (gt === "Polygon") {
+      const ring0 = Array.isArray(f.geometry!.coordinates) ? (f.geometry!.coordinates as unknown[])[0] : null;
+      const pts = (Array.isArray(ring0) ? ring0 : []).slice(0, MAX_PLAN_POINTS).map(cleanCoord).filter((p): p is [number, number] => p !== null);
+      if (pts.length >= 3) out.push({ type: "Feature", geometry: { type: "Polygon", coordinates: [pts] }, properties: { color } });
+    }
+  }
+  return { type: "FeatureCollection", features: out };
+}
+
 export const MAX_ROUTE_NAME = 80;
 export const MAX_LOC_NAME = 160;
 export const MAX_NOTES = 500;
@@ -51,6 +102,10 @@ export type DispatchLocation = {
   mine?: boolean;
   /** Owner reference photos (oldest first). Missing = none loaded. */
   photos?: LocationPhoto[];
+  /** The plow plan for the board's current snow type (the drawing the crew should follow). */
+  plan?: PlanGeojson | null;
+  /** Which snow types already have a saved plan, so the UI can show which are set. */
+  plan_types?: SnowType[];
 };
 
 export type Crew = { id: string; name: string };

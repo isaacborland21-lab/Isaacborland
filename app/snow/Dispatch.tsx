@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
-import { apiJson, geocodeAddress, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
+import { LeafletNS, SAT_ATTRIBUTION, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
 import { SnowRoute, fmtDistance, metersBetween } from "@/lib/snow";
 import {
   Crew,
@@ -12,8 +12,14 @@ import {
   DispatchStatus,
   LocationPhoto,
   MAX_PHOTOS_PER_LOCATION,
+  PLOW_COLORS,
+  PlanFeature,
+  PlanGeojson,
   Progress,
+  SNOW_TYPES,
+  SNOW_TYPE_LABEL,
   STATUS_LABEL,
+  SnowType,
   progressOf,
   sortByPosition,
   sortForCrew,
@@ -25,7 +31,7 @@ import { errMsg } from "./pdf";
 // every route with its progress, who has how many, and the controls to import locations and assign them.
 
 type Here = { lat: number; lng: number; acc: number } | null;
-type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean };
+type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; snowType?: SnowType };
 type OpenMap = (pdfRouteId: string, page: number | null) => void;
 
 const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
@@ -106,6 +112,16 @@ export default function Dispatch({
     setBoard((b) => (b ? { ...b, locations: b.locations.map((l) => (l.id === next.id ? next : l)) } : b));
   }
 
+  async function setDay(t: SnowType) {
+    try {
+      await apiJson(`/api/snow/dispatch/conditions`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snow_type: t }) });
+      say(`Today's snow set to ${SNOW_TYPE_LABEL[t].toLowerCase()}. Crews now see the ${SNOW_TYPE_LABEL[t].toLowerCase()} plow plans.`);
+      await load(); // refetch so each spot shows the plan for the new snow type
+    } catch (e) {
+      say(errMsg(e));
+    }
+  }
+
   if (err) {
     // Don't put an error in front of the crew (e.g. before the owner runs the migration) — they still have
     // the normal route viewer below. Only the owner, who can fix it, sees the message.
@@ -141,6 +157,17 @@ export default function Dispatch({
           <button type="button" className={g.linkbtn} onClick={() => void load()} data-testid="dispatch-refresh">
             Refresh
           </button>
+        </span>
+      </div>
+
+      <div className={s.dayRow}>
+        <span className={s.dayLabel}>Today&rsquo;s snow</span>
+        <span className={s.viewToggle} role="group" aria-label="Today's snow type">
+          {SNOW_TYPES.map((t) => (
+            <button key={t} type="button" className={(board.snowType ?? "light") === t ? s.viewOn : ""} aria-pressed={(board.snowType ?? "light") === t} onClick={() => void setDay(t)} data-testid={`dispatch-day-${t}`}>
+              {SNOW_TYPE_LABEL[t]}
+            </button>
+          ))}
         </span>
       </div>
 
@@ -216,6 +243,7 @@ function CrewList({
       <div className={s.sectionHead}>
         <h3>{heading}</h3>
         <span className={s.headActions}>
+          {board.snowType && <span className={s.dayBadge} data-testid="dispatch-day-badge">❄️ {SNOW_TYPE_LABEL[board.snowType]} snow</span>}
           <button type="button" className={g.linkbtn} onClick={onRefresh} data-testid="dispatch-refresh">
             Refresh
           </button>
@@ -239,6 +267,7 @@ function CrewList({
               onPatch={onPatch}
               say={say}
               showAssignee={showAssignee}
+              dayType={board.snowType ?? "light"}
             />
           ))}
         </div>
@@ -261,6 +290,7 @@ function LocationRow({
   onPatch,
   say,
   showAssignee,
+  dayType,
 }: {
   loc: DispatchLocation;
   dist: string;
@@ -270,8 +300,11 @@ function LocationRow({
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
   showAssignee: boolean;
+  dayType: SnowType;
 }) {
   const [busy, setBusy] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
+  const hasPlan = (loc.plan?.features?.length ?? 0) > 0;
 
   async function act(action: "start" | "finish" | "reopen") {
     setBusy(true);
@@ -314,6 +347,11 @@ function LocationRow({
             🗺 View map{loc.pdf_page ? ` · p.${loc.pdf_page}` : ""}
           </button>
         )}
+        {hasPlan && (
+          <button type="button" className={`${g.btn} ${s.planBtn}`} onClick={() => setPlanOpen(true)} data-testid="dispatch-plan-open">
+            ❄️ Plow plan
+          </button>
+        )}
         {loc.status === "todo" && (
           <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void act("start")} data-testid="dispatch-start">
             Start
@@ -330,6 +368,7 @@ function LocationRow({
           </button>
         )}
       </div>
+      {planOpen && <PlowPlanModal loc={loc} canEdit={false} dayType={dayType} say={say} onClose={() => setPlanOpen(false)} onSaved={() => {}} />}
     </div>
   );
 }
@@ -439,6 +478,290 @@ function PhotoLightbox({ photos, index, onIndex, onClose }: { photos: LocationPh
 }
 
 // ---------------- add a location (owner, with address + photos) ----------------
+
+// ---------------- plow plan: draw where to plow on the aerial map ----------------
+
+type PlanLayer = { feature: PlanFeature; layer: unknown };
+
+/** Aerial map of one spot with the plow plan drawn on it. Owner can draw per snow type; crew view is read-only. */
+function PlowPlanModal({
+  loc,
+  canEdit,
+  dayType,
+  say,
+  onClose,
+  onSaved,
+}: {
+  loc: DispatchLocation;
+  canEdit: boolean;
+  dayType: SnowType;
+  say: (m: string) => void;
+  onClose: () => void;
+  onSaved: (type: SnowType, geojson: PlanGeojson) => void;
+}) {
+  const [type, setType] = useState<SnowType>(dayType);
+  const [color, setColor] = useState<string>(PLOW_COLORS[0]);
+  const [drawMode, setDrawMode] = useState(false);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [errText, setErrText] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [count, setCount] = useState(0);
+
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<{ remove: () => void; [k: string]: unknown } | null>(null);
+  const LRef = useRef<LeafletNS | null>(null);
+  const featsRef = useRef<PlanLayer[]>([]);
+  const colorRef = useRef(color);
+  colorRef.current = color;
+  const drawModeRef = useRef(drawMode);
+  drawModeRef.current = drawMode;
+  const hasPin = loc.lat !== null && loc.lng !== null;
+
+  const clearLayers = useCallback(() => {
+    const map = mapRef.current as { removeLayer?: (l: unknown) => void } | null;
+    for (const f of featsRef.current) map?.removeLayer?.(f.layer);
+    featsRef.current = [];
+    setCount(0);
+  }, []);
+
+  const renderPlan = useCallback((fc: PlanGeojson) => {
+    const L = LRef.current as { polyline: (...a: unknown[]) => unknown; polygon: (...a: unknown[]) => unknown } | null;
+    const map = mapRef.current;
+    if (!L || !map) return;
+    for (const f of fc.features) {
+      const ll =
+        f.geometry.type === "LineString"
+          ? f.geometry.coordinates.map(([lng, lat]) => [lat, lng])
+          : f.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
+      const layer =
+        f.geometry.type === "LineString"
+          ? (L.polyline(ll, { color: f.properties.color, weight: 5, opacity: 0.9 }) as { addTo: (m: unknown) => unknown })
+          : (L.polygon(ll, { color: f.properties.color, weight: 3, fillOpacity: 0.25 }) as { addTo: (m: unknown) => unknown });
+      layer.addTo(map);
+      featsRef.current.push({ feature: f, layer });
+    }
+    setCount(featsRef.current.length);
+  }, []);
+
+  const loadType = useCallback(
+    async (t: SnowType) => {
+      clearLayers();
+      try {
+        const res = await apiJson<{ geojson: PlanGeojson }>(`/api/snow/dispatch/locations/${loc.id}/plan?type=${t}`);
+        renderPlan(res.geojson);
+      } catch (e) {
+        say(errMsg(e));
+      }
+      setDirty(false);
+    },
+    [clearLayers, renderPlan, loc.id, say],
+  );
+
+  // init map once
+  useEffect(() => {
+    if (!hasPin) {
+      setStatus("error");
+      setErrText("This spot has no map pin yet. Add its address with Edit so the map can center on it.");
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const L = await loadLeaflet();
+        if (cancelled || !boxRef.current) return;
+        LRef.current = L;
+        const map = L.map(boxRef.current, { zoomControl: true }).setView([loc.lat, loc.lng], 19);
+        L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
+        L.circleMarker([loc.lat, loc.lng], { radius: 6, color: "#fff", weight: 2, fillColor: "#0a84ff", fillOpacity: 1 }).addTo(map);
+        mapRef.current = map;
+        setStatus("ready");
+        await loadType(type);
+
+        // freehand drawing with pointer events (works for mouse and touch)
+        const el = map.getContainer() as HTMLElement;
+        let cur: { pts: [number, number][]; layer: { addLatLng: (ll: unknown) => void; options: { color: string } } } | null = null;
+        const at = (ev: PointerEvent) => {
+          const r = el.getBoundingClientRect();
+          return (map as { containerPointToLatLng: (p: unknown) => { lat: number; lng: number } }).containerPointToLatLng((L as { point: (x: number, y: number) => unknown }).point(ev.clientX - r.left, ev.clientY - r.top));
+        };
+        el.addEventListener("pointerdown", (ev) => {
+          if (!drawModeRef.current) return;
+          ev.preventDefault();
+          try {
+            el.setPointerCapture(ev.pointerId);
+          } catch {
+            /* capture is best-effort */
+          }
+          const ll = at(ev);
+          const layer = (L.polyline([ll], { color: colorRef.current, weight: 5, opacity: 0.9 }) as { addTo: (m: unknown) => typeof layer; addLatLng: (ll: unknown) => void; options: { color: string } }).addTo(map);
+          cur = { pts: [[ll.lng, ll.lat]], layer };
+        });
+        el.addEventListener("pointermove", (ev) => {
+          if (!cur) return;
+          const ll = at(ev);
+          cur.pts.push([ll.lng, ll.lat]);
+          cur.layer.addLatLng(ll);
+        });
+        const finish = () => {
+          if (!cur) return;
+          const d = cur;
+          cur = null;
+          if (d.pts.length < 2) {
+            (map as { removeLayer: (l: unknown) => void }).removeLayer(d.layer);
+            return;
+          }
+          featsRef.current.push({ feature: { type: "Feature", geometry: { type: "LineString", coordinates: d.pts }, properties: { color: d.layer.options.color } }, layer: d.layer });
+          setCount(featsRef.current.length);
+          setDirty(true);
+        };
+        el.addEventListener("pointerup", finish);
+        el.addEventListener("pointercancel", finish);
+
+        setTimeout(() => (map as { invalidateSize: () => void }).invalidateSize(), 60);
+      } catch (e) {
+        if (!cancelled) {
+          setStatus("error");
+          setErrText(errMsg(e));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      mapRef.current?.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // while drawing, the map must not pan under the finger
+  useEffect(() => {
+    const map = mapRef.current as { dragging?: { enable: () => void; disable: () => void } } | null;
+    if (!map?.dragging) return;
+    if (drawMode) map.dragging.disable();
+    else map.dragging.enable();
+  }, [drawMode, status]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  function switchType(t: SnowType) {
+    if (t === type) return;
+    if (canEdit && dirty) {
+      say("Save or discard your drawing first.");
+      return;
+    }
+    setDrawMode(false);
+    setType(t);
+    void loadType(t);
+  }
+
+  function undo() {
+    const d = featsRef.current.pop();
+    if (!d) return;
+    (mapRef.current as unknown as { removeLayer: (l: unknown) => void })?.removeLayer(d.layer);
+    setCount(featsRef.current.length);
+    setDirty(true);
+  }
+
+  function clearAll() {
+    if (featsRef.current.length === 0) return;
+    clearLayers();
+    setDirty(true);
+  }
+
+  async function save() {
+    setSaving(true);
+    try {
+      const geojson: PlanGeojson = { type: "FeatureCollection", features: featsRef.current.map((f) => f.feature) };
+      await apiJson(`/api/snow/dispatch/locations/${loc.id}/plan`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snow_type: type, geojson }),
+      });
+      setDirty(false);
+      onSaved(type, geojson);
+      say(`Plow plan saved for ${SNOW_TYPE_LABEL[type].toLowerCase()} snow.`);
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className={s.modal} role="dialog" aria-modal="true" aria-label={`Plow plan for ${loc.name}`} onClick={onClose} data-testid="dispatch-plan-modal">
+      <div className={`${s.modalCard} ${s.modalWide}`} onClick={(e) => e.stopPropagation()}>
+        <div className={s.modalHead}>
+          <h4>Where to plow — {loc.name}</h4>
+          <button type="button" className={s.modalClose} onClick={onClose} aria-label="Close" data-testid="dispatch-plan-close">
+            ×
+          </button>
+        </div>
+
+        <div className={s.planTabs} role="group" aria-label="Snow type">
+          {SNOW_TYPES.map((t) => (
+            <button key={t} type="button" className={t === type ? s.viewOn : ""} aria-pressed={t === type} onClick={() => switchType(t)} data-testid={`dispatch-plan-type-${t}`}>
+              {SNOW_TYPE_LABEL[t]}
+              {(loc.plan_types ?? []).includes(t) ? " ●" : ""}
+            </button>
+          ))}
+        </div>
+
+        {status === "error" ? (
+          <p className={s.formErr}>{errText}</p>
+        ) : (
+          <>
+            <div ref={boxRef} className={s.planMap} data-testid="dispatch-plan-map" />
+            {canEdit && (
+              <div className={s.planTools}>
+                <button type="button" className={drawMode ? s.viewOn : `${g.btn} ${g.sec}`} onClick={() => setDrawMode((d) => !d)} data-testid="dispatch-plan-draw">
+                  {drawMode ? "Drawing… (tap to stop)" : "✏️ Draw"}
+                </button>
+                <span className={s.swatches}>
+                  {PLOW_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className={`${s.swatch} ${c === color ? s.swatchOn : ""}`}
+                      style={{ background: c }}
+                      aria-label={`Color ${c}`}
+                      onClick={() => {
+                        setColor(c);
+                        setDrawMode(true);
+                      }}
+                    />
+                  ))}
+                </span>
+                <button type="button" className={g.linkbtn} disabled={count === 0} onClick={undo}>
+                  Undo
+                </button>
+                <button type="button" className={g.linkbtn} disabled={count === 0} onClick={clearAll}>
+                  Clear
+                </button>
+                <button type="button" className={g.btn} disabled={saving || !dirty} onClick={() => void save()} data-testid="dispatch-plan-save">
+                  {saving ? "Saving…" : dirty ? "Save plan" : "Saved"}
+                </button>
+              </div>
+            )}
+            {!canEdit && count === 0 && status === "ready" && <p className={s.pinLine}>No plow plan drawn for {SNOW_TYPE_LABEL[type].toLowerCase()} snow yet.</p>}
+            {canEdit && <p className={s.pinLine}>Tap “Draw”, pick a color, then drag on the map to trace where to plow. Each snow type keeps its own plan.</p>}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function AddLocationForm({ route, onReload, say }: { route: DispatchRoute; onReload: () => Promise<void>; say: (m: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -915,6 +1238,13 @@ function OwnerLocationRow({
 }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);
+  const dayType: SnowType = board.snowType ?? "light";
+
+  function onPlanSaved(t: SnowType, geojson: PlanGeojson) {
+    const types = Array.from(new Set([...(loc.plan_types ?? []), t]));
+    onPatch({ ...loc, plan_types: types, plan: t === dayType ? geojson : loc.plan });
+  }
 
   async function assign(crewId: string) {
     setBusy(true);
@@ -1079,6 +1409,9 @@ function OwnerLocationRow({
         <button type="button" className={g.linkbtn} disabled={busy} onClick={() => setEditing(true)} data-testid="dispatch-edit-loc">
           Edit
         </button>
+        <button type="button" className={g.linkbtn} disabled={busy} onClick={() => setPlanOpen(true)} data-testid="dispatch-plan-open">
+          🗺 Plow plan{(loc.plan_types?.length ?? 0) > 0 ? ` (${loc.plan_types!.length})` : ""}
+        </button>
         {loc.status !== "todo" && (
           <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void reset()}>
             Reset
@@ -1089,6 +1422,7 @@ function OwnerLocationRow({
         </button>
       </div>
       {editing && <EditLocationModal loc={loc} onPatch={onPatch} say={say} onClose={() => setEditing(false)} />}
+      {planOpen && <PlowPlanModal loc={loc} canEdit dayType={dayType} say={say} onClose={() => setPlanOpen(false)} onSaved={onPlanSaved} />}
     </div>
   );
 }
