@@ -389,6 +389,13 @@
 .locRow { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--surface-border); }
 .locRow:first-child { border-top: 0; }
 .locDone .locName { color: var(--text-dim); text-decoration: line-through; }
+.locHeader { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; min-height: 44px; }
+.locHeader:focus-visible { outline: 2px solid var(--accent, #2b7de9); outline-offset: 2px; border-radius: 8px; }
+.locCaret { color: var(--text-dim); font-size: 12px; width: 12px; flex: 0 0 auto; }
+.locMetaInline { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-dim); margin-left: auto; }
+.locQuick { display: flex; gap: 6px; flex: 0 0 auto; }
+.locQuick button { min-height: 40px; padding: 6px 14px; }
+.locBody { display: grid; gap: 6px; padding: 2px 0 4px 20px; }
 .locMain { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .locName { overflow-wrap: anywhere; }
 .locMeta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-dim); }
@@ -498,7 +505,8 @@
 .stormOn { background: color-mix(in srgb, var(--accent, #2b7) 16%, transparent); border-color: var(--accent, #2b7); color: var(--accent, #2b7); font-weight: 600; }
 
 /* today's snow type */
-.dayRow { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; }
+.dayRow { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; flex-wrap: wrap; }
+.resetAllBtn { margin-left: auto; min-height: 40px; padding: 6px 14px; }
 .dayLabel { font-size: 13px; color: var(--text-dim); font-weight: 600; }
 .dayBadge { font-size: 13px; font-weight: 600; color: var(--accent, #2b7); background: color-mix(in srgb, var(--accent, #2b7) 12%, transparent); padding: 3px 10px; border-radius: 999px; }
 

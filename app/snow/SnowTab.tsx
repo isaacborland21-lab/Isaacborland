@@ -231,7 +231,14 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
         </span>
       </div>
 
-      <Dispatch isOwner={owner} here={here} pdfRoutes={sorted} onOpenMap={goTo} active={active} />
+      <Dispatch
+        isOwner={owner}
+        here={here}
+        pdfRoutes={sorted}
+        onOpenMap={goTo}
+        active={active}
+        manageSlot={owner ? <ManageRoutes routes={sorted} here={here} toast={toast} onList={applyList} requestPin={requestPin} onUploaded={(id) => pick(id)} mapOn={SHOW_LIVE_MAP} /> : null}
+      />
 
       {offlineList && <p className={g.note}>No signal. Showing the routes saved on this phone.</p>}
       {listErr && (
@@ -377,8 +384,6 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
           </button>
         </div>
       )}
-
-      {owner && <ManageRoutes routes={sorted} here={here} toast={toast} onList={applyList} requestPin={requestPin} onUploaded={(id) => pick(id)} mapOn={SHOW_LIVE_MAP} />}
 
       {toastMsg && (
         <div className={g.toast} role="status">
