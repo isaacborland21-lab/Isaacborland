@@ -421,6 +421,15 @@
 
 .viewMapBtn { background: var(--accent, #2b7); color: #fff; font-weight: 600; }
 
+/* edit-spot modal */
+.modal { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.55); display: flex; align-items: flex-start; justify-content: center; padding: 24px 16px; overflow-y: auto; }
+.modalCard { width: 100%; max-width: 440px; background: var(--surface, #fff); border-radius: 14px; padding: 18px; display: grid; gap: 4px; box-shadow: 0 20px 60px rgba(0,0,0,0.35); }
+.modalHead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.modalHead h4 { margin: 0; font-size: 17px; }
+.modalClose { width: 36px; height: 36px; border: none; background: none; font-size: 26px; line-height: 1; color: var(--text-dim); cursor: pointer; border-radius: 8px; }
+.modalClose:hover { background: var(--surface-2, rgba(0,0,0,0.06)); }
+.modalCard .actions { margin-top: 12px; }
+
 /* owner Board / Work view toggle */
 .viewToggle { display: inline-flex; border: 1px solid var(--surface-border); border-radius: 999px; overflow: hidden; }
 .viewToggle button { background: none; border: 0; padding: 6px 14px; min-height: 36px; font: inherit; font-size: 13px; color: var(--text-dim); cursor: pointer; }
