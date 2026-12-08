@@ -186,7 +186,7 @@ export default function Dispatch({
               {open ? "Hide routes" : "Show routes"}
             </button>
           </div>
-          {open && <OwnerBoard board={board} pdfRoutes={pdfRoutes} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />}
+          {open && <OwnerBoard board={board} pdfRoutes={pdfRoutes} here={here} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />}
         </>
       )}
       {toast && (
@@ -274,6 +274,7 @@ function CrewList({
               say={say}
               showAssignee={showAssignee}
               dayType={board.snowType ?? "light"}
+              here={here}
             />
           ))}
         </div>
@@ -297,6 +298,7 @@ function LocationRow({
   say,
   showAssignee,
   dayType,
+  here,
 }: {
   loc: DispatchLocation;
   dist: string;
@@ -307,6 +309,7 @@ function LocationRow({
   say: (m: string) => void;
   showAssignee: boolean;
   dayType: SnowType;
+  here: Here;
 }) {
   const [busy, setBusy] = useState(false);
   const [planOpen, setPlanOpen] = useState(false);
@@ -374,7 +377,7 @@ function LocationRow({
           </button>
         )}
       </div>
-      {planOpen && <PlowPlanModal loc={loc} canEdit={false} dayType={dayType} say={say} onClose={() => setPlanOpen(false)} onSaved={() => {}} />}
+      {planOpen && <PlowPlanModal loc={loc} canEdit={false} dayType={dayType} here={here} say={say} onClose={() => setPlanOpen(false)} onSaved={() => {}} />}
     </div>
   );
 }
@@ -499,19 +502,24 @@ function PlowPlanModal({
   loc,
   canEdit,
   dayType,
+  here,
   say,
   onClose,
   onSaved,
+  onDeleted,
 }: {
   loc: DispatchLocation;
   canEdit: boolean;
   dayType: SnowType;
+  here: Here;
   say: (m: string) => void;
   onClose: () => void;
   onSaved: (type: SnowType, geojson: PlanGeojson) => void;
+  onDeleted?: (type: SnowType) => void;
 }) {
   const [type, setType] = useState<SnowType>(dayType);
   const [applyTo, setApplyTo] = useState<SnowType[]>([dayType]);
+  const [confirmDel, setConfirmDel] = useState(false);
   const [color, setColor] = useState<string>(PLOW_COLORS[0]);
   const [width, setWidth] = useState<number>(DEFAULT_PLOW_WIDTH);
   const [drawMode, setDrawMode] = useState(false);
@@ -524,6 +532,7 @@ function PlowPlanModal({
   const boxRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<{ remove: () => void; [k: string]: unknown } | null>(null);
   const LRef = useRef<LeafletNS | null>(null);
+  const meRef = useRef<{ setLatLng: (ll: [number, number]) => void; remove: () => void } | null>(null);
   const featsRef = useRef<PlanLayer[]>([]);
   const colorRef = useRef(color);
   colorRef.current = color;
@@ -589,7 +598,7 @@ function PlowPlanModal({
         LRef.current = L;
         const map = L.map(boxRef.current, { zoomControl: true }).setView([loc.lat, loc.lng], 19);
         L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
-        L.circleMarker([loc.lat, loc.lng], { radius: 6, color: "#fff", weight: 2, fillColor: "#0a84ff", fillOpacity: 1 }).addTo(map);
+        L.circleMarker([loc.lat, loc.lng], { radius: 6, color: "#fff", weight: 2, fillColor: "#ff3b30", fillOpacity: 1, interactive: false }).addTo(map);
         mapRef.current = map;
         setStatus("ready");
         await loadType(type);
@@ -676,6 +685,20 @@ function PlowPlanModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // A live "you are here" dot (blue) so the crew sees where they are against the plan (red spot marker).
+  useEffect(() => {
+    const L = LRef.current as { circleMarker: (...a: unknown[]) => { addTo: (m: unknown) => { setLatLng: (ll: [number, number]) => void; remove: () => void } } } | null;
+    const map = mapRef.current;
+    if (!L || !map || status !== "ready") return;
+    if (!here) {
+      meRef.current?.remove();
+      meRef.current = null;
+      return;
+    }
+    if (meRef.current) meRef.current.setLatLng([here.lat, here.lng]);
+    else meRef.current = L.circleMarker([here.lat, here.lng], { radius: 7, color: "#fff", weight: 3, fillColor: "#0a84ff", fillOpacity: 1, interactive: false }).addTo(map);
+  }, [here, status]);
+
   // while drawing, the map must not pan under the finger; also resync size so lines land under the cursor
   useEffect(() => {
     const map = mapRef.current as { dragging?: { enable: () => void; disable: () => void }; invalidateSize?: (o?: unknown) => void } | null;
@@ -706,9 +729,31 @@ function PlowPlanModal({
       return;
     }
     setDrawMode(false);
+    setConfirmDel(false);
     setType(t);
     setApplyTo([t]);
     void loadType(t);
+  }
+
+  async function deleteMap() {
+    if (!confirmDel) {
+      setConfirmDel(true);
+      window.setTimeout(() => setConfirmDel(false), 4000);
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiJson(`/api/snow/dispatch/locations/${loc.id}/plan?type=${type}`, { method: "DELETE" });
+      clearLayers();
+      setDirty(false);
+      setConfirmDel(false);
+      onDeleted?.(type);
+      say(`${SNOW_TYPE_LABEL[type]} map deleted.`);
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
   }
 
   function undo() {
@@ -764,6 +809,11 @@ function PlowPlanModal({
             </button>
           ))}
         </div>
+        <p className={s.pinLine} data-testid="dispatch-plan-saved">
+          {(loc.plan_types ?? []).length
+            ? `Maps saved: ${SNOW_TYPES.filter((t) => (loc.plan_types ?? []).includes(t)).map((t) => SNOW_TYPE_LABEL[t]).join(", ")}. A dot marks each; tap a tab to see it.`
+            : "No maps saved for this spot yet."}
+        </p>
 
         {status === "error" ? (
           <p className={s.formErr}>{errText}</p>
@@ -843,6 +893,11 @@ function PlowPlanModal({
                   {saving ? "Saving…" : dirty ? "Save plan" : "Saved"}
                 </button>
               </div>
+            )}
+            {canEdit && (loc.plan_types ?? []).includes(type) && (
+              <button type="button" className={`${g.linkbtn} ${s.deleteMapBtn}`} disabled={saving} onClick={() => void deleteMap()} data-testid="dispatch-plan-delete">
+                {confirmDel ? `Tap again to delete the ${SNOW_TYPE_LABEL[type]} map` : `Delete the ${SNOW_TYPE_LABEL[type]} map`}
+              </button>
             )}
             {!canEdit && count === 0 && status === "ready" && <p className={s.pinLine}>No plow plan drawn for {SNOW_TYPE_LABEL[type].toLowerCase()} snow yet.</p>}
             {canEdit && <p className={s.pinLine}>Draw where to plow, then pick which storm sizes this map covers under “Save for”. Switch the tabs above to give a storm its own different map.</p>}
@@ -1000,6 +1055,7 @@ function AddLocationForm({ route, onReload, say }: { route: DispatchRoute; onRel
 function OwnerBoard({
   board,
   pdfRoutes,
+  here,
   onReload,
   onOpenMap,
   onPatch,
@@ -1008,6 +1064,7 @@ function OwnerBoard({
 }: {
   board: Board;
   pdfRoutes: SnowRoute[];
+  here: Here;
   onReload: () => Promise<void>;
   onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
@@ -1057,7 +1114,7 @@ function OwnerBoard({
       )}
 
       {sortByPosition(board.routes).map((route) => (
-        <RouteCard key={route.id} route={route} board={board} pdfRoutes={pdfRoutes} onReload={onReload} onOpenMap={onOpenMap} onPatch={onPatch} say={say} />
+        <RouteCard key={route.id} route={route} board={board} pdfRoutes={pdfRoutes} here={here} onReload={onReload} onOpenMap={onOpenMap} onPatch={onPatch} say={say} />
       ))}
 
       <div className={s.box}>
@@ -1093,6 +1150,7 @@ function RouteCard({
   route,
   board,
   pdfRoutes,
+  here,
   onReload,
   onOpenMap,
   onPatch,
@@ -1101,6 +1159,7 @@ function RouteCard({
   route: DispatchRoute;
   board: Board;
   pdfRoutes: SnowRoute[];
+  here: Here;
   onReload: () => Promise<void>;
   onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
@@ -1283,7 +1342,7 @@ function RouteCard({
       {expanded && (
         <div className={s.locList}>
           {locs.map((l) => (
-            <OwnerLocationRow key={l.id} loc={l} route={route} board={board} onReload={onReload} onOpenMap={onOpenMap} onPatch={onPatch} say={say} />
+            <OwnerLocationRow key={l.id} loc={l} route={route} board={board} here={here} onReload={onReload} onOpenMap={onOpenMap} onPatch={onPatch} say={say} />
           ))}
           <AddLocationForm route={route} onReload={onReload} say={say} />
 
@@ -1313,6 +1372,7 @@ function OwnerLocationRow({
   loc,
   route,
   board,
+  here,
   onReload,
   onOpenMap,
   onPatch,
@@ -1321,6 +1381,7 @@ function OwnerLocationRow({
   loc: DispatchLocation;
   route: DispatchRoute;
   board: Board;
+  here: Here;
   onReload: () => Promise<void>;
   onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
@@ -1334,6 +1395,11 @@ function OwnerLocationRow({
   function onPlanSaved(t: SnowType, geojson: PlanGeojson) {
     const types = Array.from(new Set([...(loc.plan_types ?? []), t]));
     onPatch({ ...loc, plan_types: types, plan: t === dayType ? geojson : loc.plan });
+  }
+
+  function onPlanDeleted(t: SnowType) {
+    const types = (loc.plan_types ?? []).filter((x) => x !== t);
+    onPatch({ ...loc, plan_types: types, plan: t === dayType ? null : loc.plan });
   }
 
   async function toggleStorm(t: SnowType) {
@@ -1549,7 +1615,7 @@ function OwnerLocationRow({
         </button>
       </div>
       {editing && <EditLocationModal loc={loc} onPatch={onPatch} say={say} onClose={() => setEditing(false)} />}
-      {planOpen && <PlowPlanModal loc={loc} canEdit dayType={dayType} say={say} onClose={() => setPlanOpen(false)} onSaved={onPlanSaved} />}
+      {planOpen && <PlowPlanModal loc={loc} canEdit dayType={dayType} here={here} say={say} onClose={() => setPlanOpen(false)} onSaved={onPlanSaved} onDeleted={onPlanDeleted} />}
     </div>
   );
 }
