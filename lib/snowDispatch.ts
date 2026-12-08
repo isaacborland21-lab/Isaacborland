@@ -372,6 +372,45 @@ export function progressOf(locations: DispatchLocation[]): Progress {
   return { total, todo, in_progress: inProg, done, pct: total ? Math.round((done / total) * 100) : 0 };
 }
 
+/** Format a span of milliseconds as a short label: "<1m", "12m", "1h 5m". Empty for bad input. */
+export function fmtDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const mins = Math.round(ms / 60000);
+  if (mins < 1) return "<1m";
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+/**
+ * How long a spot took, in ms, or null if we can't say yet.
+ * - done: done_at − started_at (the real worked time)
+ * - in progress: now − started_at (live, still counting)
+ * Pass `nowMs` so the caller controls the clock (and live rows re-render on a tick).
+ */
+export function spotElapsedMs(loc: DispatchLocation, nowMs: number): number | null {
+  if (!loc.started_at) return null;
+  const start = new Date(loc.started_at).getTime();
+  if (!Number.isFinite(start)) return null;
+  if (loc.status === "done" && loc.done_at) {
+    const end = new Date(loc.done_at).getTime();
+    return Number.isFinite(end) ? end - start : null;
+  }
+  if (loc.status === "in_progress") return nowMs - start;
+  return null;
+}
+
+/** Total worked time across finished spots, in ms (for a route or the whole board). */
+export function totalDoneMs(locations: DispatchLocation[]): number {
+  let ms = 0;
+  for (const l of locations) {
+    const e = spotElapsedMs(l, 0);
+    if (l.status === "done" && e !== null && e > 0) ms += e;
+  }
+  return ms;
+}
+
 /** Count of locations assigned to each crew id (for the "who has how many" readout). */
 export function loadByCrew(locations: DispatchLocation[]): Map<string, Progress> {
   const by = new Map<string, DispatchLocation[]>();
