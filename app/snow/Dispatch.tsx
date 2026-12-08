@@ -594,7 +594,8 @@ function PlowPlanModal({
             /* capture is best-effort */
           }
           const ll = at(ev);
-          const layer = (L.polyline([ll], { color: colorRef.current, weight: 5, opacity: 0.9 }) as { addTo: (m: unknown) => typeof layer; addLatLng: (ll: unknown) => void; options: { color: string } }).addTo(map);
+          const layer = L.polyline([ll], { color: colorRef.current, weight: 5, opacity: 0.9 }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
+          layer.addTo(map);
           cur = { pts: [[ll.lng, ll.lat]], layer };
         });
         el.addEventListener("pointermove", (ev) => {
