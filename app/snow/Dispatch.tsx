@@ -914,6 +914,7 @@ function OwnerLocationRow({
   say: (m: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   async function assign(crewId: string) {
     setBusy(true);
@@ -1075,6 +1076,9 @@ function OwnerLocationRow({
             <input type="file" accept="image/*" multiple hidden disabled={busy} onChange={(e) => { void addPhotos(e.target.files); e.target.value = ""; }} />
           </label>
         )}
+        <button type="button" className={g.linkbtn} disabled={busy} onClick={() => setEditing(true)} data-testid="dispatch-edit-loc">
+          Edit
+        </button>
         {loc.status !== "todo" && (
           <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void reset()}>
             Reset
@@ -1083,6 +1087,133 @@ function OwnerLocationRow({
         <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void remove()} data-testid="dispatch-del-loc">
           Remove
         </button>
+      </div>
+      {editing && <EditLocationModal loc={loc} onPatch={onPatch} say={say} onClose={() => setEditing(false)} />}
+    </div>
+  );
+}
+
+/** A spot's details in a focused window: rename, fix the address (re-pins the map), edit notes. */
+function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocation; onPatch: (l: DispatchLocation) => void; say: (m: string) => void; onClose: () => void }) {
+  const [name, setName] = useState(loc.name);
+  const [address, setAddress] = useState(loc.address ?? "");
+  const [notes, setNotes] = useState(loc.notes ?? "");
+  const [pin, setPin] = useState<{ lat: number; lng: number } | null>(loc.lat !== null && loc.lng !== null ? { lat: loc.lat, lng: loc.lng } : null);
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [geoMsg, setGeoMsg] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  async function findOnMap() {
+    if (!address.trim()) return;
+    setGeoBusy(true);
+    setGeoMsg("");
+    try {
+      const hit = await geocodeAddress(address);
+      setPin(hit);
+      setGeoMsg(hit ? "Pin updated from address ✓" : "Couldn't place that address — it'll still be saved as text.");
+    } finally {
+      setGeoBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      const addr = address.trim();
+      const body: Record<string, unknown> = { name: name.trim(), notes: notes.trim() || null };
+      const addrChanged = addr !== (loc.address ?? "");
+      if (addrChanged) {
+        body.address = addr || null;
+        // re-pin from the new address, unless the owner already hit "Find on map"
+        let pinNow = pin;
+        if (addr && (pinNow === null || pinNow.lat === loc.lat)) {
+          try {
+            pinNow = (await geocodeAddress(addr)) ?? pinNow;
+          } catch {
+            /* geocode is best-effort */
+          }
+        }
+        body.lat = addr ? pinNow?.lat ?? null : null;
+        body.lng = addr ? pinNow?.lng ?? null : null;
+      }
+      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      onPatch({ ...location, photos: loc.photos });
+      onClose();
+      say("Spot updated.");
+    } catch (e) {
+      say(errMsg(e));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className={s.modal} role="dialog" aria-modal="true" aria-label={`Edit ${loc.name}`} onClick={onClose} data-testid="dispatch-edit-modal">
+      <div className={s.modalCard} onClick={(e) => e.stopPropagation()}>
+        <div className={s.modalHead}>
+          <h4>Edit spot</h4>
+          <button type="button" className={s.modalClose} onClick={onClose} aria-label="Close" data-testid="dispatch-edit-close">
+            ×
+          </button>
+        </div>
+
+        <label className={g.lbl} htmlFor={`edit-name-${loc.id}`}>
+          Name
+        </label>
+        <input id={`edit-name-${loc.id}`} type="text" maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />
+
+        <label className={g.lbl} htmlFor={`edit-addr-${loc.id}`}>
+          Address
+        </label>
+        <div className={s.addrRow}>
+          <input
+            id={`edit-addr-${loc.id}`}
+            type="text"
+            maxLength={200}
+            value={address}
+            onChange={(e) => {
+              setAddress(e.target.value);
+              setGeoMsg("");
+            }}
+            placeholder="123 N Rouse Ave, Bozeman MT"
+          />
+          <button type="button" className={`${g.btn} ${g.sec}`} disabled={geoBusy || !address.trim()} onClick={() => void findOnMap()} data-testid="dispatch-edit-geocode">
+            {geoBusy ? "Finding…" : "Find on map"}
+          </button>
+        </div>
+        {geoMsg && <p className={s.pinLine}>{geoMsg}</p>}
+
+        <label className={g.lbl} htmlFor={`edit-notes-${loc.id}`}>
+          Notes
+        </label>
+        <textarea id={`edit-notes-${loc.id}`} rows={3} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Plow the driveway, not the alley. Gate code 0107." />
+
+        <div className={s.actions}>
+          <button type="button" className={g.btn} disabled={saving || !name.trim()} onClick={() => void save()} data-testid="dispatch-edit-save">
+            {saving ? "Saving…" : "Save changes"}
+          </button>
+          <button type="button" className={`${g.btn} ${g.sec}`} disabled={saving} onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+        <p className={s.pinLine}>Photos are managed from the spot itself, below.</p>
       </div>
     </div>
   );
