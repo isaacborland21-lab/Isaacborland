@@ -502,6 +502,7 @@ function PlowPlanModal({
   say,
   onClose,
   onSaved,
+  onDeleted,
 }: {
   loc: DispatchLocation;
   canEdit: boolean;
@@ -509,9 +510,11 @@ function PlowPlanModal({
   say: (m: string) => void;
   onClose: () => void;
   onSaved: (type: SnowType, geojson: PlanGeojson) => void;
+  onDeleted?: (type: SnowType) => void;
 }) {
   const [type, setType] = useState<SnowType>(dayType);
   const [applyTo, setApplyTo] = useState<SnowType[]>([dayType]);
+  const [confirmDel, setConfirmDel] = useState(false);
   const [color, setColor] = useState<string>(PLOW_COLORS[0]);
   const [width, setWidth] = useState<number>(DEFAULT_PLOW_WIDTH);
   const [drawMode, setDrawMode] = useState(false);
@@ -706,9 +709,31 @@ function PlowPlanModal({
       return;
     }
     setDrawMode(false);
+    setConfirmDel(false);
     setType(t);
     setApplyTo([t]);
     void loadType(t);
+  }
+
+  async function deleteMap() {
+    if (!confirmDel) {
+      setConfirmDel(true);
+      window.setTimeout(() => setConfirmDel(false), 4000);
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiJson(`/api/snow/dispatch/locations/${loc.id}/plan?type=${type}`, { method: "DELETE" });
+      clearLayers();
+      setDirty(false);
+      setConfirmDel(false);
+      onDeleted?.(type);
+      say(`${SNOW_TYPE_LABEL[type]} map deleted.`);
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setSaving(false);
+    }
   }
 
   function undo() {
@@ -764,6 +789,11 @@ function PlowPlanModal({
             </button>
           ))}
         </div>
+        <p className={s.pinLine} data-testid="dispatch-plan-saved">
+          {(loc.plan_types ?? []).length
+            ? `Maps saved: ${SNOW_TYPES.filter((t) => (loc.plan_types ?? []).includes(t)).map((t) => SNOW_TYPE_LABEL[t]).join(", ")}. A dot marks each; tap a tab to see it.`
+            : "No maps saved for this spot yet."}
+        </p>
 
         {status === "error" ? (
           <p className={s.formErr}>{errText}</p>
@@ -843,6 +873,11 @@ function PlowPlanModal({
                   {saving ? "Saving…" : dirty ? "Save plan" : "Saved"}
                 </button>
               </div>
+            )}
+            {canEdit && (loc.plan_types ?? []).includes(type) && (
+              <button type="button" className={`${g.linkbtn} ${s.deleteMapBtn}`} disabled={saving} onClick={() => void deleteMap()} data-testid="dispatch-plan-delete">
+                {confirmDel ? `Tap again to delete the ${SNOW_TYPE_LABEL[type]} map` : `Delete the ${SNOW_TYPE_LABEL[type]} map`}
+              </button>
             )}
             {!canEdit && count === 0 && status === "ready" && <p className={s.pinLine}>No plow plan drawn for {SNOW_TYPE_LABEL[type].toLowerCase()} snow yet.</p>}
             {canEdit && <p className={s.pinLine}>Draw where to plow, then pick which storm sizes this map covers under “Save for”. Switch the tabs above to give a storm its own different map.</p>}
@@ -1336,6 +1371,11 @@ function OwnerLocationRow({
     onPatch({ ...loc, plan_types: types, plan: t === dayType ? geojson : loc.plan });
   }
 
+  function onPlanDeleted(t: SnowType) {
+    const types = (loc.plan_types ?? []).filter((x) => x !== t);
+    onPatch({ ...loc, plan_types: types, plan: t === dayType ? null : loc.plan });
+  }
+
   async function toggleStorm(t: SnowType) {
     const next = isActiveForType(loc, t) ? [...(loc.inactive_types ?? []), t] : (loc.inactive_types ?? []).filter((x) => x !== t);
     setBusy(true);
@@ -1549,7 +1589,7 @@ function OwnerLocationRow({
         </button>
       </div>
       {editing && <EditLocationModal loc={loc} onPatch={onPatch} say={say} onClose={() => setEditing(false)} />}
-      {planOpen && <PlowPlanModal loc={loc} canEdit dayType={dayType} say={say} onClose={() => setPlanOpen(false)} onSaved={onPlanSaved} />}
+      {planOpen && <PlowPlanModal loc={loc} canEdit dayType={dayType} say={say} onClose={() => setPlanOpen(false)} onSaved={onPlanSaved} onDeleted={onPlanDeleted} />}
     </div>
   );
 }

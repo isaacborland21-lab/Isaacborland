@@ -482,6 +482,7 @@
 .applyLabel { font-size: 13px; color: var(--text-dim); font-weight: 600; }
 .applyChips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .saveBar > button:last-child { margin-left: auto; }
+.deleteMapBtn { color: #ff8a80 !important; margin-top: 2px; align-self: flex-start; }
 
 /* per-storm inclusion chips on an owner location row */
 .stormRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
