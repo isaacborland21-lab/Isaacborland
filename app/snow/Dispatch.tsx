@@ -488,6 +488,11 @@ function PhotoLightbox({ photos, index, onIndex, onClose }: { photos: LocationPh
 // ---------------- plow plan: draw where to plow on the aerial map ----------------
 
 type PlanLayer = { feature: PlanFeature; layer: unknown };
+type LMap = { getCenter: () => { lat: number }; getZoom: () => number };
+// Ground metres per screen pixel at the map's current zoom/latitude (Web-Mercator).
+const metersPerPixel = (m: LMap) => (156543.03392 * Math.cos((m.getCenter().lat * Math.PI) / 180)) / 2 ** m.getZoom();
+// Screen-pixel stroke weight for a stroke that should cover `meters` of ground, clamped so it stays visible.
+const weightPx = (meters: number, m: LMap) => Math.max(1.5, Math.min(240, meters / metersPerPixel(m)));
 
 /** Aerial map of one spot with the plow plan drawn on it. Owner can draw per snow type; crew view is read-only. */
 function PlowPlanModal({
@@ -544,7 +549,7 @@ function PlowPlanModal({
         f.geometry.type === "LineString"
           ? f.geometry.coordinates.map(([lng, lat]) => [lat, lng])
           : f.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
-      const hi = { color: f.properties.color, weight: f.properties.width, opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" };
+      const hi = { color: f.properties.color, weight: weightPx(f.properties.width, map as unknown as LMap), opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" };
       const layer =
         f.geometry.type === "LineString"
           ? (L.polyline(ll, hi) as { addTo: (m: unknown) => unknown })
@@ -625,6 +630,10 @@ function PlowPlanModal({
         );
         // Stop a touch-drag from scrolling the page before the browser even reports a pointer event.
         el.addEventListener("touchmove", (ev) => drawModeRef.current && ev.preventDefault(), { passive: false });
+        // Re-weight every stroke for the current zoom so a drawn highlight keeps covering the same ground.
+        const restyle = () => {
+          for (const it of featsRef.current) (it.layer as { setStyle?: (o: unknown) => void }).setStyle?.({ weight: weightPx(it.feature.properties.width, map as unknown as LMap) });
+        };
         const finish = () => {
           if (!cur) return;
           const d = cur;
@@ -633,12 +642,16 @@ function PlowPlanModal({
             (map as { removeLayer: (l: unknown) => void }).removeLayer(d.layer);
             return;
           }
-          featsRef.current.push({ feature: { type: "Feature", geometry: { type: "LineString", coordinates: d.pts }, properties: { color: d.layer.options.color, width: d.width } }, layer: d.layer });
+          // Store the stroke as a ground width (metres) so it stays locked to the lot when zooming.
+          const meters = d.width * metersPerPixel(map as unknown as LMap);
+          featsRef.current.push({ feature: { type: "Feature", geometry: { type: "LineString", coordinates: d.pts }, properties: { color: d.layer.options.color, width: meters } }, layer: d.layer });
           setCount(featsRef.current.length);
           setDirty(true);
+          restyle();
         };
         el.addEventListener("pointerup", finish);
         el.addEventListener("pointercancel", finish);
+        (map as { on: (e: string, cb: () => void) => void }).on("zoomend", restyle);
 
         // Resync the map to its real size once the modal has painted; a map sized before layout settles
         // maps clicks to the wrong spot. Double rAF runs after the browser has laid the modal out.

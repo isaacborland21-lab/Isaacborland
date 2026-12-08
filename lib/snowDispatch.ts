@@ -47,16 +47,19 @@ export const EMPTY_PLAN: PlanGeojson = { type: "FeatureCollection", features: []
 export const PLOW_COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#0a84ff", "#ffffff", "#000000"] as const;
 // Highlighter brush: translucent so the lot shows through, rounded so swipes read as a highlight, not a pen.
 export const PLOW_OPACITY = 0.5;
-export const PLOW_WIDTHS = [10, 20, 34] as const; // small / medium / large, in screen px
-export const DEFAULT_PLOW_WIDTH = 20;
-export const MIN_PLOW_WIDTH = 4;
-export const MAX_PLOW_WIDTH = 60;
+export const PLOW_WIDTHS = [10, 20, 34] as const; // brush sizes in screen px, used only while drawing
+export const DEFAULT_PLOW_WIDTH = 20; // default brush, screen px
+// A stroke's stored width is a GROUND width in metres, not pixels, so the highlight stays locked to the
+// lot and scales as you zoom (a 6 m plow path always covers 6 m of ground).
+export const DEFAULT_PLOW_METERS = 4;
+export const MIN_PLOW_METERS = 0.3;
+export const MAX_PLOW_METERS = 150;
 export const MAX_PLAN_FEATURES = 60;
 export const MAX_PLAN_POINTS = 2000; // per feature
 
 function cleanWidth(v: unknown): number {
-  const n = Math.round(Number(v));
-  return Number.isFinite(n) ? Math.min(MAX_PLOW_WIDTH, Math.max(MIN_PLOW_WIDTH, n)) : DEFAULT_PLOW_WIDTH;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(MAX_PLOW_METERS, Math.max(MIN_PLOW_METERS, n)) : DEFAULT_PLOW_METERS;
 }
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
