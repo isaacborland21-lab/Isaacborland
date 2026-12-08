@@ -594,25 +594,36 @@ function PlowPlanModal({
         // Leaflet's own event→latlng mapping: accounts for the container's exact position, borders and
         // page scroll, so the drawn line stays under the cursor/finger (manual rect math drifted).
         const at = (ev: PointerEvent) => (map as { mouseEventToLatLng: (e: unknown) => { lat: number; lng: number } }).mouseEventToLatLng(ev);
-        el.addEventListener("pointerdown", (ev) => {
-          if (!drawModeRef.current) return;
-          ev.preventDefault();
-          try {
-            el.setPointerCapture(ev.pointerId);
-          } catch {
-            /* capture is best-effort */
-          }
-          const ll = at(ev);
-          const layer = L.polyline([ll], { color: colorRef.current, weight: widthRef.current, opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
-          layer.addTo(map);
-          cur = { pts: [[ll.lng, ll.lat]], width: widthRef.current, layer };
-        });
-        el.addEventListener("pointermove", (ev) => {
-          if (!cur) return;
-          const ll = at(ev);
-          cur.pts.push([ll.lng, ll.lat]);
-          cur.layer.addLatLng(ll);
-        });
+        el.addEventListener(
+          "pointerdown",
+          (ev) => {
+            if (!drawModeRef.current) return;
+            ev.preventDefault(); // don't let the touch start a scroll/pan
+            try {
+              el.setPointerCapture(ev.pointerId);
+            } catch {
+              /* capture is best-effort */
+            }
+            const ll = at(ev);
+            const layer = L.polyline([ll], { color: colorRef.current, weight: widthRef.current, opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
+            layer.addTo(map);
+            cur = { pts: [[ll.lng, ll.lat]], width: widthRef.current, layer };
+          },
+          { passive: false },
+        );
+        el.addEventListener(
+          "pointermove",
+          (ev) => {
+            if (!cur) return;
+            ev.preventDefault(); // keep the page/modal from scrolling mid-stroke on touch
+            const ll = at(ev);
+            cur.pts.push([ll.lng, ll.lat]);
+            cur.layer.addLatLng(ll);
+          },
+          { passive: false },
+        );
+        // Stop a touch-drag from scrolling the page before the browser even reports a pointer event.
+        el.addEventListener("touchmove", (ev) => drawModeRef.current && ev.preventDefault(), { passive: false });
         const finish = () => {
           if (!cur) return;
           const d = cur;
@@ -741,7 +752,7 @@ function PlowPlanModal({
           <p className={s.formErr}>{errText}</p>
         ) : (
           <>
-            <div ref={boxRef} className={s.planMap} data-testid="dispatch-plan-map" />
+            <div ref={boxRef} className={`${s.planMap} ${drawMode ? s.planDrawing : ""}`} data-testid="dispatch-plan-map" />
             {canEdit && (
               <div className={s.planTools}>
                 <button type="button" className={drawMode ? s.viewOn : `${g.btn} ${g.sec}`} onClick={() => setDrawMode((d) => !d)} data-testid="dispatch-plan-draw">
