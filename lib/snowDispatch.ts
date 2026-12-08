@@ -19,6 +19,22 @@ export function cleanSnowType(v: unknown): SnowType | null {
   return typeof v === "string" && (SNOW_TYPES as readonly string[]).includes(v) ? (v as SnowType) : null;
 }
 
+/** Sanitize a list of snow types (deduped, valid only). Used for the "skip this spot in these storms" set. */
+export function cleanSnowTypes(v: unknown): SnowType[] {
+  if (!Array.isArray(v)) return [];
+  const out: SnowType[] = [];
+  for (const x of v) {
+    const t = cleanSnowType(x);
+    if (t && !out.includes(t)) out.push(t);
+  }
+  return out;
+}
+
+/** Is this spot plowed in the given storm type? (Skipped only when the type is in its inactive list.) */
+export function isActiveForType(loc: { inactive_types?: SnowType[] }, type: SnowType): boolean {
+  return !(loc.inactive_types ?? []).includes(type);
+}
+
 // A plow plan is a GeoJSON FeatureCollection of lines/polygons drawn on the aerial map, each carrying a
 // stroke color. Kept small and sanitized so a stored plan can't carry anything unexpected.
 export type PlanFeature = {
@@ -110,6 +126,8 @@ export type DispatchLocation = {
   position: number;
   notes: string | null;
   address: string | null;
+  /** Snow types this spot is skipped for; empty means it's plowed in every storm. */
+  inactive_types: SnowType[];
   /** Set by the server: true when the location is assigned to the signed-in person. */
   mine?: boolean;
   /** Owner reference photos (oldest first). Missing = none loaded. */

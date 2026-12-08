@@ -23,6 +23,7 @@ import {
   SNOW_TYPE_LABEL,
   STATUS_LABEL,
   SnowType,
+  isActiveForType,
   progressOf,
   sortByPosition,
   sortForCrew,
@@ -229,7 +230,9 @@ function CrewList({
 }) {
   const pdfOf = useMemo(() => new Map(board.routes.map((r) => [r.id, r.pdf_route_id])), [board.routes]);
   const routeName = useMemo(() => new Map(board.routes.map((r) => [r.id, r.name])), [board.routes]);
-  const mine = board.locations;
+  // Only spots plowed in today's storm (the owner's board carries every spot; the crew's is already filtered).
+  const day = board.snowType ?? "light";
+  const mine = board.locations.filter((l) => isActiveForType(l, day));
   const prog = progressOf(mine);
 
   // crew with nothing assigned: just show the normal route viewer. The owner's work view says so instead.
@@ -1272,6 +1275,23 @@ function OwnerLocationRow({
     onPatch({ ...loc, plan_types: types, plan: t === dayType ? geojson : loc.plan });
   }
 
+  async function toggleStorm(t: SnowType) {
+    const next = isActiveForType(loc, t) ? [...(loc.inactive_types ?? []), t] : (loc.inactive_types ?? []).filter((x) => x !== t);
+    setBusy(true);
+    try {
+      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inactive_types: next }),
+      });
+      onPatch({ ...location, photos: loc.photos, plan: loc.plan, plan_types: loc.plan_types });
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function assign(crewId: string) {
     setBusy(true);
     try {
@@ -1417,6 +1437,26 @@ function OwnerLocationRow({
       )}
       {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
       <PhotoThumbs photos={loc.photos} onRemove={(id) => void removePhoto(id)} />
+      <div className={s.stormRow} role="group" aria-label={`Storms to plow ${loc.name}`}>
+        <span className={s.stormLabel}>Plow in:</span>
+        {SNOW_TYPES.map((t) => {
+          const on = isActiveForType(loc, t);
+          return (
+            <button
+              key={t}
+              type="button"
+              className={`${s.stormChip} ${on ? s.stormOn : ""}`}
+              disabled={busy}
+              aria-pressed={on}
+              onClick={() => void toggleStorm(t)}
+              data-testid={`dispatch-storm-${t}`}
+            >
+              {on ? "✓ " : ""}
+              {SNOW_TYPE_LABEL[t]}
+            </button>
+          );
+        })}
+      </div>
       <div className={s.ownerLocBtns}>
         <select aria-label={`Assign ${loc.name}`} disabled={busy} value={loc.assigned_to ?? ""} onChange={(e) => void assign(e.target.value)} data-testid="dispatch-assign-one">
           <option value="">Unassigned</option>
