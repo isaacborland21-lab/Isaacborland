@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
-import { apiJson } from "../graffiti/clientUtil";
+import { LeafletNS, SAT_ATTRIBUTION, SAT_TILE_URL, apiJson, loadLeaflet } from "../graffiti/clientUtil";
 import { MAX_ROUTE_BYTES, SnowRoute, SnowStop, fmtSize, searchText } from "@/lib/snow";
 import { carryOverStops, errMsg, findPlace, getRouteBytes, readPdfStops } from "./pdf";
 
@@ -78,6 +78,92 @@ async function stopsFromFile(file: File): Promise<{ title: string | null; pages:
   }
 }
 
+/** A focused aerial map to place/adjust one pin by tapping or dragging the marker. */
+function PinMapModal({ value, center, label, onPick, onClose }: { value: LatLng | null; center: LatLng; label: string; onPick: (ll: LatLng) => void; onClose: () => void }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<{ remove: () => void } | null>(null);
+  const [pos, setPos] = useState<LatLng>(value ?? center);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [errText, setErrText] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const L = (await loadLeaflet()) as LeafletNS;
+        if (cancelled || !boxRef.current) return;
+        const start = value ?? center;
+        const map = L.map(boxRef.current, { zoomControl: true }).setView([start.lat, start.lng], value ? 19 : 16);
+        L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
+        const icon = L.divIcon({ className: s.pinMarker, html: "", iconSize: [22, 22], iconAnchor: [11, 11] });
+        const marker = L.marker([start.lat, start.lng], { draggable: true, icon }).addTo(map);
+        marker.on("dragend", () => {
+          const ll = marker.getLatLng();
+          setPos({ lat: ll.lat, lng: ll.lng });
+        });
+        map.on("click", (e: { latlng: { lat: number; lng: number } }) => {
+          marker.setLatLng(e.latlng);
+          setPos({ lat: e.latlng.lat, lng: e.latlng.lng });
+        });
+        mapRef.current = map;
+        setStatus("ready");
+        setTimeout(() => (map as unknown as { invalidateSize: () => void }).invalidateSize(), 60);
+      } catch (e) {
+        if (!cancelled) {
+          setStatus("error");
+          setErrText(errMsg(e));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      mapRef.current?.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  return (
+    <div className={s.modal} role="dialog" aria-modal="true" aria-label={`Pin ${label}`} onClick={onClose} data-testid="snow-pinmap">
+      <div className={`${s.modalCard} ${s.modalWide}`} onClick={(e) => e.stopPropagation()}>
+        <div className={s.modalHead}>
+          <h4>Place the pin — {label}</h4>
+          <button type="button" className={s.modalClose} onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </div>
+        {status === "error" ? (
+          <p className={s.formErr}>{errText}</p>
+        ) : (
+          <>
+            <div ref={boxRef} className={s.pinMap} data-testid="snow-pinmap-map" />
+            <p className={s.pinLine}>Tap the map, or drag the marker, to set the spot. {pos.lat.toFixed(5)}, {pos.lng.toFixed(5)}</p>
+            <div className={s.actions}>
+              <button type="button" className={g.btn} onClick={() => onPick(pos)} data-testid="snow-pinmap-save">
+                Use this pin
+              </button>
+              <button type="button" className={`${g.btn} ${g.sec}`} onClick={onClose}>
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function PinPicker({
   value,
   onChange,
@@ -93,15 +179,20 @@ function PinPicker({
   label: string;
   mapOn: boolean;
 }) {
+  const [mapOpen, setMapOpen] = useState(false);
+  const center: LatLng = value ?? (here ? { lat: here.lat, lng: here.lng } : BOZEMAN);
   return (
     <>
       <p className={s.pinLine} data-testid="snow-pin-line">
         {value ? `Pin set at ${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}` : "No pin."}
       </p>
       <div className={s.pinBtns}>
+        <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => setMapOpen(true)} data-testid="snow-pin-adjust">
+          {value ? "Adjust on map" : "Place on map"}
+        </button>
         {mapOn && (
           <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${label} is`, (ll) => onChange(ll))}>
-            Tap the map
+            Tap the live map
           </button>
         )}
         <button type="button" className={`${g.btn} ${g.sec}`} disabled={!here} onClick={() => here && onChange({ lat: here.lat, lng: here.lng })}>
@@ -113,6 +204,18 @@ function PinPicker({
           </button>
         )}
       </div>
+      {mapOpen && (
+        <PinMapModal
+          value={value}
+          center={center}
+          label={label}
+          onPick={(ll) => {
+            onChange(ll);
+            setMapOpen(false);
+          }}
+          onClose={() => setMapOpen(false)}
+        />
+      )}
     </>
   );
 }
@@ -137,6 +240,7 @@ function StopsEditor({
 }) {
   const [finding, setFinding] = useState<string | null>(null);
   const [found, setFound] = useState<Record<number, string>>({});
+  const [mapStop, setMapStop] = useState<number | null>(null);
 
   // the one-by-one search adds each result to the list as it stood when the search started
   const stopsRef = { current: stops };
@@ -219,12 +323,15 @@ function StopsEditor({
               <span className={`${s.pinDot} ${pinned ? s.pinDotOn : ""}`} title={pinned ? "Pinned" : "Not pinned"} aria-hidden="true" />
             </div>
             <div className={s.stopBtns}>
+              <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => setMapStop(st.page)} data-testid="snow-stop-adjust">
+                {pinned ? "Adjust on map" : "Place on map"}
+              </button>
               <button type="button" className={`${g.btn} ${g.sec}`} disabled={!!finding} onClick={() => void findOne(st)}>
-                Find on map
+                Find by name
               </button>
               {mapOn && (
                 <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${st.title} is`, (ll) => set(st.page, ll))}>
-                  Tap the map
+                  Tap the live map
                 </button>
               )}
               <button type="button" className={`${g.btn} ${g.sec}`} disabled={!here} onClick={() => here && set(st.page, { lat: here.lat, lng: here.lng })}>
@@ -237,6 +344,18 @@ function StopsEditor({
               )}
             </div>
             {found[st.page] && <p className={s.stopMsg}>{found[st.page]}</p>}
+            {mapStop === st.page && (
+              <PinMapModal
+                value={st.lat !== null && st.lng !== null ? { lat: st.lat, lng: st.lng } : null}
+                center={near}
+                label={st.title || `page ${st.page}`}
+                onPick={(ll) => {
+                  set(st.page, ll);
+                  setMapStop(null);
+                }}
+                onClose={() => setMapStop(null)}
+              />
+            )}
           </div>
         );
       })}
