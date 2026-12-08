@@ -440,6 +440,10 @@
 .swatches { display: inline-flex; gap: 6px; align-items: center; }
 .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--surface-border); cursor: pointer; padding: 0; }
 .swatchOn { outline: 3px solid var(--accent, #2b7); outline-offset: 1px; }
+.sizes { display: inline-flex; gap: 4px; align-items: center; }
+.sizeBtn { width: 38px; height: 34px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--surface-border); background: var(--surface, #fff); border-radius: 8px; cursor: pointer; padding: 0; }
+.sizeOn { outline: 2px solid var(--accent, #2b7); outline-offset: 1px; }
+.sizeDot { display: block; background: currentColor; border-radius: 50%; color: var(--text, #333); }
 .planBtn { background: #0a84ff; color: #fff; font-weight: 600; }
 
 /* today's snow type */

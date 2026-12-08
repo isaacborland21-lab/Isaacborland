@@ -24,13 +24,24 @@ export function cleanSnowType(v: unknown): SnowType | null {
 export type PlanFeature = {
   type: "Feature";
   geometry: { type: "LineString"; coordinates: [number, number][] } | { type: "Polygon"; coordinates: [number, number][][] };
-  properties: { color: string };
+  properties: { color: string; width: number };
 };
 export type PlanGeojson = { type: "FeatureCollection"; features: PlanFeature[] };
 export const EMPTY_PLAN: PlanGeojson = { type: "FeatureCollection", features: [] };
 export const PLOW_COLORS = ["#ff3b30", "#ffcc00", "#34c759", "#0a84ff", "#ffffff", "#000000"] as const;
+// Highlighter brush: translucent so the lot shows through, rounded so swipes read as a highlight, not a pen.
+export const PLOW_OPACITY = 0.5;
+export const PLOW_WIDTHS = [10, 20, 34] as const; // small / medium / large, in screen px
+export const DEFAULT_PLOW_WIDTH = 20;
+export const MIN_PLOW_WIDTH = 4;
+export const MAX_PLOW_WIDTH = 60;
 export const MAX_PLAN_FEATURES = 60;
 export const MAX_PLAN_POINTS = 2000; // per feature
+
+function cleanWidth(v: unknown): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(MAX_PLOW_WIDTH, Math.max(MIN_PLOW_WIDTH, n)) : DEFAULT_PLOW_WIDTH;
+}
 
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 function cleanCoord(c: unknown): [number, number] | null {
@@ -47,16 +58,17 @@ export function cleanPlanGeojson(v: unknown): PlanGeojson {
   if (!fc || fc.type !== "FeatureCollection" || !Array.isArray(fc.features)) return EMPTY_PLAN;
   const out: PlanFeature[] = [];
   for (const raw of fc.features.slice(0, MAX_PLAN_FEATURES)) {
-    const f = raw as { geometry?: { type?: unknown; coordinates?: unknown }; properties?: { color?: unknown } };
+    const f = raw as { geometry?: { type?: unknown; coordinates?: unknown }; properties?: { color?: unknown; width?: unknown } };
     const color = typeof f?.properties?.color === "string" && COLOR_RE.test(f.properties.color) ? f.properties.color : "#ff3b30";
+    const width = cleanWidth(f?.properties?.width);
     const gt = f?.geometry?.type;
     if (gt === "LineString") {
       const pts = (Array.isArray(f.geometry!.coordinates) ? f.geometry!.coordinates : []).slice(0, MAX_PLAN_POINTS).map(cleanCoord).filter((p): p is [number, number] => p !== null);
-      if (pts.length >= 2) out.push({ type: "Feature", geometry: { type: "LineString", coordinates: pts }, properties: { color } });
+      if (pts.length >= 2) out.push({ type: "Feature", geometry: { type: "LineString", coordinates: pts }, properties: { color, width } });
     } else if (gt === "Polygon") {
       const ring0 = Array.isArray(f.geometry!.coordinates) ? (f.geometry!.coordinates as unknown[])[0] : null;
       const pts = (Array.isArray(ring0) ? ring0 : []).slice(0, MAX_PLAN_POINTS).map(cleanCoord).filter((p): p is [number, number] => p !== null);
-      if (pts.length >= 3) out.push({ type: "Feature", geometry: { type: "Polygon", coordinates: [pts] }, properties: { color } });
+      if (pts.length >= 3) out.push({ type: "Feature", geometry: { type: "Polygon", coordinates: [pts] }, properties: { color, width } });
     }
   }
   return { type: "FeatureCollection", features: out };

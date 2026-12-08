@@ -10,9 +10,12 @@ import {
   DispatchLocation,
   DispatchRoute,
   DispatchStatus,
+  DEFAULT_PLOW_WIDTH,
   LocationPhoto,
   MAX_PHOTOS_PER_LOCATION,
   PLOW_COLORS,
+  PLOW_OPACITY,
+  PLOW_WIDTHS,
   PlanFeature,
   PlanGeojson,
   Progress,
@@ -501,6 +504,7 @@ function PlowPlanModal({
 }) {
   const [type, setType] = useState<SnowType>(dayType);
   const [color, setColor] = useState<string>(PLOW_COLORS[0]);
+  const [width, setWidth] = useState<number>(DEFAULT_PLOW_WIDTH);
   const [drawMode, setDrawMode] = useState(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errText, setErrText] = useState("");
@@ -514,6 +518,8 @@ function PlowPlanModal({
   const featsRef = useRef<PlanLayer[]>([]);
   const colorRef = useRef(color);
   colorRef.current = color;
+  const widthRef = useRef(width);
+  widthRef.current = width;
   const drawModeRef = useRef(drawMode);
   drawModeRef.current = drawMode;
   const hasPin = loc.lat !== null && loc.lng !== null;
@@ -534,10 +540,11 @@ function PlowPlanModal({
         f.geometry.type === "LineString"
           ? f.geometry.coordinates.map(([lng, lat]) => [lat, lng])
           : f.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
+      const hi = { color: f.properties.color, weight: f.properties.width, opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" };
       const layer =
         f.geometry.type === "LineString"
-          ? (L.polyline(ll, { color: f.properties.color, weight: 5, opacity: 0.9 }) as { addTo: (m: unknown) => unknown })
-          : (L.polygon(ll, { color: f.properties.color, weight: 3, fillOpacity: 0.25 }) as { addTo: (m: unknown) => unknown });
+          ? (L.polyline(ll, hi) as { addTo: (m: unknown) => unknown })
+          : (L.polygon(ll, { ...hi, fillOpacity: 0.25 }) as { addTo: (m: unknown) => unknown });
       layer.addTo(map);
       featsRef.current.push({ feature: f, layer });
     }
@@ -580,7 +587,7 @@ function PlowPlanModal({
 
         // freehand drawing with pointer events (works for mouse and touch)
         const el = map.getContainer() as HTMLElement;
-        let cur: { pts: [number, number][]; layer: { addLatLng: (ll: unknown) => void; options: { color: string } } } | null = null;
+        let cur: { pts: [number, number][]; width: number; layer: { addLatLng: (ll: unknown) => void; options: { color: string } } } | null = null;
         const at = (ev: PointerEvent) => {
           const r = el.getBoundingClientRect();
           return (map as { containerPointToLatLng: (p: unknown) => { lat: number; lng: number } }).containerPointToLatLng((L as { point: (x: number, y: number) => unknown }).point(ev.clientX - r.left, ev.clientY - r.top));
@@ -594,9 +601,9 @@ function PlowPlanModal({
             /* capture is best-effort */
           }
           const ll = at(ev);
-          const layer = L.polyline([ll], { color: colorRef.current, weight: 5, opacity: 0.9 }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
+          const layer = L.polyline([ll], { color: colorRef.current, weight: widthRef.current, opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
           layer.addTo(map);
-          cur = { pts: [[ll.lng, ll.lat]], layer };
+          cur = { pts: [[ll.lng, ll.lat]], width: widthRef.current, layer };
         });
         el.addEventListener("pointermove", (ev) => {
           if (!cur) return;
@@ -612,7 +619,7 @@ function PlowPlanModal({
             (map as { removeLayer: (l: unknown) => void }).removeLayer(d.layer);
             return;
           }
-          featsRef.current.push({ feature: { type: "Feature", geometry: { type: "LineString", coordinates: d.pts }, properties: { color: d.layer.options.color } }, layer: d.layer });
+          featsRef.current.push({ feature: { type: "Feature", geometry: { type: "LineString", coordinates: d.pts }, properties: { color: d.layer.options.color, width: d.width } }, layer: d.layer });
           setCount(featsRef.current.length);
           setDirty(true);
         };
@@ -744,6 +751,24 @@ function PlowPlanModal({
                     />
                   ))}
                 </span>
+                <span className={s.sizes} role="group" aria-label="Brush size">
+                  {PLOW_WIDTHS.map((w, i) => (
+                    <button
+                      key={w}
+                      type="button"
+                      className={`${s.sizeBtn} ${w === width ? s.sizeOn : ""}`}
+                      aria-label={`${["Small", "Medium", "Large"][i]} brush`}
+                      aria-pressed={w === width}
+                      onClick={() => {
+                        setWidth(w);
+                        setDrawMode(true);
+                      }}
+                      data-testid={`dispatch-plan-size-${i}`}
+                    >
+                      <span className={s.sizeDot} style={{ width: 6 + i * 7, height: 6 + i * 7 }} />
+                    </button>
+                  ))}
+                </span>
                 <button type="button" className={g.linkbtn} disabled={count === 0} onClick={undo}>
                   Undo
                 </button>
@@ -756,7 +781,7 @@ function PlowPlanModal({
               </div>
             )}
             {!canEdit && count === 0 && status === "ready" && <p className={s.pinLine}>No plow plan drawn for {SNOW_TYPE_LABEL[type].toLowerCase()} snow yet.</p>}
-            {canEdit && <p className={s.pinLine}>Tap “Draw”, pick a color, then drag on the map to trace where to plow. Each snow type keeps its own plan.</p>}
+            {canEdit && <p className={s.pinLine}>Pick a color and brush size, then drag on the map to highlight where to plow. Each snow type keeps its own plan.</p>}
           </>
         )}
       </div>
