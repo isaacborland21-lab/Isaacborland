@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
 import { LeafletNS, SAT_ATTRIBUTION, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
-import { SnowRoute, fmtDistance, metersBetween } from "@/lib/snow";
+import { fmtDistance, metersBetween } from "@/lib/snow";
 import {
   Crew,
   DispatchLocation,
@@ -36,7 +36,6 @@ import { errMsg } from "./pdf";
 
 type Here = { lat: number; lng: number; acc: number } | null;
 type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; snowType?: SnowType };
-type OpenMap = (pdfRouteId: string, page: number | null) => void;
 
 const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
 
@@ -49,17 +48,11 @@ function mapsLink(loc: { address: string | null; lat: number | null; lng: number
 export default function Dispatch({
   isOwner,
   here,
-  pdfRoutes,
-  onOpenMap,
   active = true,
-  manageSlot = null,
 }: {
   isOwner: boolean;
   here: Here;
-  pdfRoutes: SnowRoute[];
-  onOpenMap: OpenMap;
   active?: boolean;
-  manageSlot?: ReactNode;
 }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -158,7 +151,7 @@ export default function Dispatch({
   if (!board) return isOwner ? <p className={g.empty}>Loading the snow list…</p> : null;
 
   if (!owner) {
-    return <CrewList board={board} here={here} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />;
+    return <CrewList board={board} here={here} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />;
   }
 
   return (
@@ -198,12 +191,11 @@ export default function Dispatch({
       </div>
 
       {view === "work" ? (
-        <CrewList board={board} here={here} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
+        <CrewList board={board} here={here} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
       ) : view === "manage" ? (
         <>
           <p className={s.progSub}>Set up routes and spots — add, edit, pin, photos, plow plans, link a map.</p>
-          <OwnerBoard board={board} pdfRoutes={pdfRoutes} here={here} onReload={load} onOpenMap={onOpenMap} onPatch={patchLocation} say={say} locById={locById} />
-          {manageSlot}
+          <OwnerBoard board={board} here={here} onReload={load} onPatch={patchLocation} say={say} locById={locById} />
         </>
       ) : (
         <>
@@ -230,7 +222,6 @@ function fmtTo(here: Here, l: DispatchLocation): string {
 function CrewList({
   board,
   here,
-  onOpenMap,
   onPatch,
   say,
   toast,
@@ -241,7 +232,6 @@ function CrewList({
 }: {
   board: Board;
   here: Here;
-  onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
   toast: string | null;
@@ -250,7 +240,6 @@ function CrewList({
   showAssignee?: boolean;
   emptyNote?: boolean;
 }) {
-  const pdfOf = useMemo(() => new Map(board.routes.map((r) => [r.id, r.pdf_route_id])), [board.routes]);
   const routeName = useMemo(() => new Map(board.routes.map((r) => [r.id, r.name])), [board.routes]);
   // Only spots plowed in today's storm (the owner's board carries every spot; the crew's is already filtered).
   const day = board.snowType ?? "light";
@@ -289,9 +278,7 @@ function CrewList({
               key={l.id}
               loc={l}
               dist={fmtTo(here, l)}
-              pdfRouteId={pdfOf.get(l.route_id) ?? null}
               routeLabel={routeName.get(l.route_id) ?? ""}
-              onOpenMap={onOpenMap}
               onPatch={onPatch}
               say={say}
               showAssignee={showAssignee}
@@ -310,12 +297,10 @@ function CrewList({
   );
 }
 
-/** One spot with its status buttons. The crew tap Start / Done; everyone can open the map if it's linked. */
+/** One spot, collapsed to a row. The crew tap it (or Start) to see notes, the plow plan, and photos. */
 function LocationRow({
   loc,
   dist,
-  pdfRouteId,
-  onOpenMap,
   onPatch,
   say,
   showAssignee,
@@ -324,9 +309,7 @@ function LocationRow({
 }: {
   loc: DispatchLocation;
   dist: string;
-  pdfRouteId: string | null;
   routeLabel: string;
-  onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
   showAssignee: boolean;
@@ -411,11 +394,6 @@ function LocationRow({
           {loc.notes ? <p className={s.locNotes}>{loc.notes}</p> : <p className={s.locNotes}>No notes for this spot.</p>}
           <PhotoThumbs photos={loc.photos} large />
           <div className={s.locBtns}>
-            {canMap && (
-              <button type="button" className={`${g.btn} ${s.viewMapBtn}`} onClick={() => onOpenMap(pdfRouteId!, loc.pdf_page)} data-testid="dispatch-map">
-                🗺 View map{loc.pdf_page ? ` · p.${loc.pdf_page}` : ""}
-              </button>
-            )}
             {hasPlan && (
               <button type="button" className={`${g.btn} ${s.planBtn}`} onClick={() => setPlanOpen(true)} data-testid="dispatch-plan-open">
                 ❄️ Plow plan
@@ -1248,25 +1226,20 @@ function AddLocationForm({ route, onReload, say }: { route: DispatchRoute; onRel
 
 function OwnerBoard({
   board,
-  pdfRoutes,
   here,
   onReload,
-  onOpenMap,
   onPatch,
   say,
   locById,
 }: {
   board: Board;
-  pdfRoutes: SnowRoute[];
   here: Here;
   onReload: () => Promise<void>;
-  onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
   locById: Map<number, DispatchLocation>;
 }) {
   const [newName, setNewName] = useState("");
-  const [newPdf, setNewPdf] = useState("");
   const [adding, setAdding] = useState(false);
 
   async function addRoute() {
@@ -1276,10 +1249,9 @@ function OwnerBoard({
       await apiJson("/api/snow/dispatch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newName, pdf_route_id: newPdf || undefined }),
+        body: JSON.stringify({ name: newName }),
       });
       setNewName("");
-      setNewPdf("");
       await onReload();
       say("Route added.");
     } catch (e) {
@@ -1308,7 +1280,7 @@ function OwnerBoard({
       )}
 
       {sortByPosition(board.routes).map((route) => (
-        <RouteCard key={route.id} route={route} board={board} pdfRoutes={pdfRoutes} here={here} onReload={onReload} onOpenMap={onOpenMap} onPatch={onPatch} say={say} />
+        <RouteCard key={route.id} route={route} board={board} here={here} onReload={onReload} onPatch={onPatch} say={say} />
       ))}
 
       <div className={s.box}>
@@ -1317,21 +1289,6 @@ function OwnerBoard({
           Route name
         </label>
         <input id="disp-new-name" type="text" maxLength={80} placeholder="e.g. SR Mag route" value={newName} onChange={(e) => setNewName(e.target.value)} />
-        {pdfRoutes.length > 0 && (
-          <>
-            <label className={g.lbl} htmlFor="disp-new-pdf">
-              Link a route map (optional)
-            </label>
-            <select id="disp-new-pdf" value={newPdf} onChange={(e) => setNewPdf(e.target.value)}>
-              <option value="">No map</option>
-              {pdfRoutes.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-          </>
-        )}
         <button type="button" className={`${g.btn} ${g.block}`} style={{ marginTop: 12 }} disabled={adding || !newName.trim()} onClick={() => void addRoute()} data-testid="dispatch-add-route">
           {adding ? "Adding…" : "Add route"}
         </button>
@@ -1343,19 +1300,15 @@ function OwnerBoard({
 function RouteCard({
   route,
   board,
-  pdfRoutes,
   here,
   onReload,
-  onOpenMap,
   onPatch,
   say,
 }: {
   route: DispatchRoute;
   board: Board;
-  pdfRoutes: SnowRoute[];
   here: Here;
   onReload: () => Promise<void>;
-  onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
 }) {
@@ -1366,26 +1319,6 @@ function RouteCard({
   const [confirmDel, setConfirmDel] = useState(false);
   const locs = useMemo(() => sortByPosition(board.locations.filter((l) => l.route_id === route.id)), [board.locations, route.id]);
   const prog = progressOf(locs);
-  const pdf = pdfRoutes.find((r) => r.id === route.pdf_route_id) ?? null;
-
-  const [linking, setLinking] = useState(false);
-
-  async function linkMap(pdfRouteId: string) {
-    setLinking(true);
-    try {
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pdf_route_id: pdfRouteId || null }),
-      });
-      await onReload();
-      say(pdfRouteId ? "Map linked — matching pages filled in." : "Map unlinked.");
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setLinking(false);
-    }
-  }
 
   async function assignAll(crewId: string) {
     setAssigning(true);
@@ -1479,31 +1412,6 @@ function RouteCard({
       <ProgressBar p={prog} />
 
       <div className={s.assignRow}>
-        <label className={g.lbl} htmlFor={`disp-map-${route.id}`}>
-          Route map
-        </label>
-        {pdfRoutes.length > 0 ? (
-          <select
-            id={`disp-map-${route.id}`}
-            disabled={linking}
-            value={route.pdf_route_id ?? ""}
-            onChange={(e) => void linkMap(e.target.value)}
-            data-testid="dispatch-link-map"
-          >
-            <option value="">No map</option>
-            {pdfRoutes.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <p className={s.pinLine}>Upload route-map PDFs under “Manage routes” to link one here.</p>
-        )}
-        {pdf && <p className={s.pinLine}>Crews open {pdf.name} from the Map button.</p>}
-      </div>
-
-      <div className={s.assignRow}>
         <label className={g.lbl} htmlFor={`disp-assign-${route.id}`}>
           Give whole route to
         </label>
@@ -1536,7 +1444,7 @@ function RouteCard({
       {expanded && (
         <div className={s.locList}>
           {locs.map((l) => (
-            <OwnerLocationRow key={l.id} loc={l} route={route} board={board} here={here} onReload={onReload} onOpenMap={onOpenMap} onPatch={onPatch} say={say} />
+            <OwnerLocationRow key={l.id} loc={l} board={board} here={here} onReload={onReload} onPatch={onPatch} say={say} />
           ))}
           <AddLocationForm route={route} onReload={onReload} say={say} />
 
@@ -1564,20 +1472,16 @@ function RouteCard({
 
 function OwnerLocationRow({
   loc,
-  route,
   board,
   here,
   onReload,
-  onOpenMap,
   onPatch,
   say,
 }: {
   loc: DispatchLocation;
-  route: DispatchRoute;
   board: Board;
   here: Here;
   onReload: () => Promise<void>;
-  onOpenMap: OpenMap;
   onPatch: (l: DispatchLocation) => void;
   say: (m: string) => void;
 }) {
@@ -1646,24 +1550,6 @@ function OwnerLocationRow({
     }
   }
 
-  async function setPage(raw: string) {
-    const page = raw.trim() === "" ? null : Math.max(1, Math.round(Number(raw)));
-    if (page !== null && !Number.isFinite(page)) return;
-    setBusy(true);
-    try {
-      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pdf_page: page }),
-      });
-      onPatch(location);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function remove() {
     setBusy(true);
     try {
@@ -1723,33 +1609,6 @@ function OwnerLocationRow({
       <div className={s.ownerLocTop}>
         <span className={`${s.stChip} ${statusClass[loc.status]}`}>{STATUS_LABEL[loc.status]}</span>
         <span className={s.locName}>{loc.name}</span>
-        {route.pdf_route_id && (
-          <span className={s.ownerLocPage}>
-            <label htmlFor={`disp-page-${loc.id}`}>p.</label>
-            <input
-              id={`disp-page-${loc.id}`}
-              type="number"
-              min={1}
-              inputMode="numeric"
-              disabled={busy}
-              defaultValue={loc.pdf_page ?? ""}
-              key={loc.pdf_page ?? "none"}
-              placeholder="—"
-              aria-label={`Map page for ${loc.name}`}
-              onBlur={(e) => {
-                const v = e.target.value.trim();
-                if (v === String(loc.pdf_page ?? "")) return;
-                void setPage(v);
-              }}
-              data-testid="dispatch-page-input"
-            />
-            {loc.pdf_page && (
-              <button type="button" className={g.linkbtn} onClick={() => onOpenMap(route.pdf_route_id!, loc.pdf_page)}>
-                open
-              </button>
-            )}
-          </span>
-        )}
       </div>
       {loc.address && (
         <a className={s.locAddr} href={mapsLink(loc)} target="_blank" rel="noreferrer">
