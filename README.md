@@ -269,8 +269,10 @@ taken. The owner prints a monthly invoice for the city from `/graffiti/invoice`.
 
 **Notes**
 
-- Photos are shrunk in the browser (max 1600px JPEG, GPS/EXIF removed) because
-  Vercel limits request bodies to about 4.5 MB. They are served only through
+- Photos are shrunk in the browser to about 100 KB each (JPEG, 1600px when the
+  scene is simple, down to 720px on the long side for a busy wall; GPS/EXIF
+  removed) so the graffiti and job photos, which share one bucket, stay inside
+  Supabase's free 1 GB, and because Vercel limits request bodies to about 4.5 MB. They are served only through
   `/api/graffiti/photo/...` after a sign-in + tab-permission check. Anyone with
   the graffiti tab can view every photo.
 - There is no offline queue. If a save fails the photo and its start time stay
