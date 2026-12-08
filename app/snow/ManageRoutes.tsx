@@ -201,36 +201,45 @@ function StopsEditor({
         )}
       </div>
       {found[-1] && <p className={s.pinLine}>{found[-1]}</p>}
-      {stops.map((st) => (
-        <div key={st.page} className={s.stopEdit} data-testid="snow-stop-edit">
-          <label className={g.lbl} htmlFor={`snow-stop-${st.page}`}>
-            Page {st.page}
-          </label>
-          <input id={`snow-stop-${st.page}`} type="text" maxLength={120} value={st.title} onChange={(e) => set(st.page, { title: e.target.value })} />
-          <p className={s.pinLine}>
-            {st.lat !== null && st.lng !== null ? `Pinned at ${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}` : "No pin"}
-            {found[st.page] ? ` · ${found[st.page]}` : ""}
-          </p>
-          <div className={s.pinBtns}>
-            <button type="button" className={`${g.btn} ${g.sec}`} disabled={!!finding} onClick={() => void findOne(st)}>
-              Find on map
-            </button>
-            {mapOn && (
-              <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${st.title} is`, (ll) => set(st.page, ll))}>
-                Tap the map
+      {stops.map((st) => {
+        const pinned = st.lat !== null && st.lng !== null;
+        return (
+          <div key={st.page} className={s.stopItem} data-testid="snow-stop-edit">
+            <div className={s.stopTop}>
+              <span className={s.stopPage}>p{st.page}</span>
+              <input
+                className={s.stopTitle}
+                id={`snow-stop-${st.page}`}
+                type="text"
+                maxLength={120}
+                value={st.title}
+                aria-label={`Stop name, page ${st.page}`}
+                onChange={(e) => set(st.page, { title: e.target.value })}
+              />
+              <span className={`${s.pinDot} ${pinned ? s.pinDotOn : ""}`} title={pinned ? "Pinned" : "Not pinned"} aria-hidden="true" />
+            </div>
+            <div className={s.stopBtns}>
+              <button type="button" className={`${g.btn} ${g.sec}`} disabled={!!finding} onClick={() => void findOne(st)}>
+                Find on map
               </button>
-            )}
-            <button type="button" className={`${g.btn} ${g.sec}`} disabled={!here} onClick={() => here && set(st.page, { lat: here.lat, lng: here.lng })}>
-              Here
-            </button>
-            {st.lat !== null && (
-              <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => set(st.page, { lat: null, lng: null })}>
-                Clear
+              {mapOn && (
+                <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => requestPin(`Tap the map where ${st.title} is`, (ll) => set(st.page, ll))}>
+                  Tap the map
+                </button>
+              )}
+              <button type="button" className={`${g.btn} ${g.sec}`} disabled={!here} onClick={() => here && set(st.page, { lat: here.lat, lng: here.lng })}>
+                Use my location
               </button>
-            )}
+              {pinned && (
+                <button type="button" className={g.linkbtn} onClick={() => set(st.page, { lat: null, lng: null })}>
+                  Clear pin
+                </button>
+              )}
+            </div>
+            {found[st.page] && <p className={s.stopMsg}>{found[st.page]}</p>}
           </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -311,60 +320,65 @@ export default function ManageRoutes({
 
   return (
     <details className={s.manage} open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} data-testid="snow-manage">
-      <summary>Manage routes (only you see this)</summary>
+      <summary>
+        Manage routes
+        <span className={s.mrCount}>{routes.length}</span>
+        <span className={s.mrHint}>only you see this</span>
+      </summary>
       <div className={s.manageBody}>
-        <div className={s.box}>
-          <h4>Add a route</h4>
-          <label className={g.lbl} htmlFor="snow-new-file">
-            Route PDF<span className={g.req}> *</span>
-          </label>
-          <input
-            key={fileKey}
-            id="snow-new-file"
-            className={s.fileIn}
-            type="file"
-            accept="application/pdf,.pdf"
-            onChange={(e) => void pick(e.target.files?.[0] ?? null)}
-            data-testid="snow-new-file"
-          />
-          {file && (
-            <p className={s.pinLine} data-testid="snow-read">
-              {fmtSize(file.size)}
-              {reading ? ` · ${reading}` : ""}
-            </p>
-          )}
-          <label className={g.lbl} htmlFor="snow-new-name">
-            Name<span className={g.req}> *</span>
-          </label>
-          <input id="snow-new-name" type="text" maxLength={80} placeholder="e.g. Trailered SR Mag route" value={name} onChange={(e) => setName(e.target.value)} />
-          <label className={g.lbl} htmlFor="snow-new-notes">
-            Notes for the crew (optional)
-          </label>
-          <textarea id="snow-new-notes" rows={2} maxLength={500} placeholder="e.g. Sidewalks by 8am." value={notes} onChange={(e) => setNotes(e.target.value)} />
-          <span className={g.lbl}>Route map pin (optional)</span>
-          <p className={s.pinLine}>Only needed for a route without stops. With stops, pin the stops after adding it.</p>
-          <PinPicker value={pin} onChange={setPin} here={here} requestPin={requestPin} label={name.trim() || "this route"} mapOn={mapOn} />
-          {pct !== null && (
-            <div className={s.progress} aria-label={`Uploading ${pct}%`}>
-              <div style={{ width: `${pct}%` }} />
-            </div>
-          )}
-          {err && <p className={s.formErr}>{err}</p>}
-          <button
-            type="button"
-            className={`${g.btn} ${g.block}`}
-            style={{ marginTop: 12 }}
-            disabled={pct !== null || reading === "Reading the pages…"}
-            onClick={() => void add()}
-            data-testid="snow-add"
-          >
-            {pct !== null ? (pct < 100 ? `Uploading… ${pct}%` : "Checking the file…") : "Add route"}
-          </button>
-        </div>
+        {routes.length > 0 && (
+          <div className={s.routeList}>
+            {routes.map((r) => (
+              <RouteRow key={r.id} route={r} here={here} toast={toast} onList={onList} requestPin={requestPin} mapOn={mapOn} startEditing={r.id === justAdded && r.stops.length > 1} />
+            ))}
+          </div>
+        )}
 
-        {routes.map((r) => (
-          <RouteRow key={r.id} route={r} here={here} toast={toast} onList={onList} requestPin={requestPin} mapOn={mapOn} startEditing={r.id === justAdded && r.stops.length > 1} />
-        ))}
+        <details className={s.addRoute} open={routes.length === 0}>
+          <summary className={s.addRouteSummary}>{routes.length === 0 ? "Add your first route" : "+ Add another route"}</summary>
+          <div className={s.addRouteBody}>
+            <label className={g.lbl} htmlFor="snow-new-file">
+              Route map PDF<span className={g.req}> *</span>
+            </label>
+            <input
+              key={fileKey}
+              id="snow-new-file"
+              className={s.fileIn}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={(e) => void pick(e.target.files?.[0] ?? null)}
+              data-testid="snow-new-file"
+            />
+            {file && (
+              <p className={s.readLine} data-testid="snow-read">
+                {fmtSize(file.size)}
+                {reading ? ` · ${reading}` : ""}
+              </p>
+            )}
+            <label className={g.lbl} htmlFor="snow-new-name">
+              Name<span className={g.req}> *</span>
+            </label>
+            <input id="snow-new-name" type="text" maxLength={80} placeholder="e.g. Trailered SR Mag route" value={name} onChange={(e) => setName(e.target.value)} />
+            <label className={g.lbl} htmlFor="snow-new-notes">
+              Notes for the crew (optional)
+            </label>
+            <textarea id="snow-new-notes" rows={2} maxLength={500} placeholder="e.g. Sidewalks by 8am." value={notes} onChange={(e) => setNotes(e.target.value)} />
+            <details className={s.pinFold}>
+              <summary>Route map pin (optional)</summary>
+              <p className={s.pinLine}>Only needed for a route with no stops. With stops, pin the stops after adding it.</p>
+              <PinPicker value={pin} onChange={setPin} here={here} requestPin={requestPin} label={name.trim() || "this route"} mapOn={mapOn} />
+            </details>
+            {pct !== null && (
+              <div className={s.progress} aria-label={`Uploading ${pct}%`}>
+                <div style={{ width: `${pct}%` }} />
+              </div>
+            )}
+            {err && <p className={s.formErr}>{err}</p>}
+            <button type="button" className={`${g.btn} ${g.block}`} disabled={pct !== null || reading === "Reading the pages…"} onClick={() => void add()} data-testid="snow-add">
+              {pct !== null ? (pct < 100 ? `Uploading… ${pct}%` : "Checking the file…") : "Add route"}
+            </button>
+          </div>
+        </details>
       </div>
     </details>
   );
@@ -519,15 +533,24 @@ function RouteRow({
         </>
       ) : (
         <>
-          <h4>{route.name}</h4>
-          <p className={s.pinLine}>
-            {fmtSize(route.size)} · uploaded {fmtDay(route.uploaded_at)} ·{" "}
-            {route.stops.length ? `${route.stops.length} stops, ${pinnedStops} pinned` : route.lat !== null ? "pinned on map" : "no pin"}
-          </p>
+          <div className={s.routeTitle}>
+            <h4>{route.name}</h4>
+          </div>
+          <div className={s.metaChips}>
+            {route.stops.length ? (
+              <span className={`${s.chip} ${pinnedStops === route.stops.length ? s.chipOk : pinnedStops ? "" : s.chipWarn}`}>
+                {pinnedStops}/{route.stops.length} stops pinned
+              </span>
+            ) : (
+              <span className={`${s.chip} ${route.lat !== null ? s.chipOk : ""}`}>{route.lat !== null ? "Pinned on map" : "No stops · no pin"}</span>
+            )}
+            <span className={s.chip}>{fmtSize(route.size)}</span>
+            <span className={s.chip}>Added {fmtDay(route.uploaded_at)}</span>
+          </div>
           {err && <p className={s.formErr}>{err}</p>}
           <div className={s.actions}>
-            <button type="button" className={`${g.btn} ${g.sec}`} disabled={!!busy} onClick={() => setEditing(true)} data-testid="snow-edit">
-              Edit{route.stops.length ? " / pin stops" : ""}
+            <button type="button" className={g.btn} disabled={!!busy} onClick={() => setEditing(true)} data-testid="snow-edit">
+              {route.stops.length ? "Edit & pin stops" : "Edit"}
             </button>
             <label className={`${g.btn} ${g.sec} ${s.replaceLbl}`} aria-disabled={!!busy}>
               {busy && busy !== "Deleting…" ? busy : "Replace PDF"}
