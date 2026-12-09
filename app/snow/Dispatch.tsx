@@ -189,7 +189,20 @@ export default function Dispatch({
   if (!board) return isOwner ? <p className={g.empty}>Loading the snow list…</p> : null;
 
   if (!owner) {
-    return <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />;
+    // Crew see which storm type is in effect (so they know which plow plan applies) — read-only. They
+    // can't change the storm type and don't get the reset or setup controls; those stay with the owner.
+    const storm = board.snowType ?? "light";
+    return (
+      <div className={s.section} data-testid="dispatch-board">
+        <div className={s.dayRow}>
+          <span className={s.dayLabel}>Today&rsquo;s snow</span>
+          <span className={s.dayStatic} data-testid="crew-storm-type">
+            {SNOW_TYPE_LABEL[storm]}
+          </span>
+        </div>
+        <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />
+      </div>
+    );
   }
 
   return (

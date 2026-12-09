@@ -511,6 +511,7 @@
 /* today's snow type */
 .dayRow { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; flex-wrap: wrap; }
 .resetAllBtn { margin-left: auto; min-height: 40px; padding: 6px 14px; }
+.dayStatic { display: inline-flex; align-items: center; padding: 5px 14px; border-radius: 999px; background: var(--surface-2, rgba(127, 127, 127, 0.16)); font-weight: 700; font-size: 14px; }
 .dayLabel { font-size: 13px; color: var(--text-dim); font-weight: 600; }
 .dayBadge { font-size: 13px; font-weight: 600; color: var(--accent, #2b7); background: color-mix(in srgb, var(--accent, #2b7) 12%, transparent); padding: 3px 10px; border-radius: 999px; }
 
