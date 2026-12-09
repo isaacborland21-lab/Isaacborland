@@ -59,6 +59,15 @@ export function canUseSnow(meta: SnowMeta): boolean {
   return meta.owner === true || meta.tabAdmin?.snow === true;
 }
 
+/**
+ * May set the day's storm type (light / heavy / 4"+): the owner, and anyone given the "set storm type"
+ * switch in the Admin tab. It's a sub-permission of snow, so it only means anything alongside the snow tab.
+ */
+export function canSetStorm(meta: SnowMeta): boolean {
+  if (!meta) return false;
+  return meta.owner === true || meta.tabAdmin?.snowStorm === true;
+}
+
 export function cleanName(v: unknown): Ok<{ name: string }> | Fail {
   const s = typeof v === "string" ? v.replace(/\s+/g, " ").trim() : "";
   if (!s) return { ok: false, error: "Give the route a name, like Route 3 or Downtown sidewalks." };

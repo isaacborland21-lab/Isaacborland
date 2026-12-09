@@ -14,10 +14,11 @@ export async function GET() {
   return NextResponse.json({ snowType }, { headers: noStore });
 }
 
-/** Owner: set the day's snow type (light / heavy / deep). It drives which plow plan the crew sees. */
+/** Set the day's snow type (light / heavy / deep): the owner, or crew given the "set storm type" switch. */
 export async function PUT(request: Request) {
-  const who = await requireDispatch(true);
+  const who = await requireDispatch();
   if (isResponse(who)) return who;
+  if (!who.canSetStorm) return fail("Not permitted to set the storm type.", 403);
   let body: { snow_type?: unknown };
   try {
     body = await request.json();

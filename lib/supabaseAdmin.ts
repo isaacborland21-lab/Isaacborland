@@ -25,7 +25,9 @@ export function isValidTab(tab: string): tab is ValidTab {
 // Extra per-user switches that are not tabs. "invoice" lets someone who already has a graffiti / work order /
 // lawn / other-jobs tab open that tab's monthly invoice (view, download, mark as invoiced) and see its prices.
 // Rates and the template stay owner-only.
-export const EXTRA_PERMISSIONS = ["invoice"] as const;
+// "snowStorm" lets someone who already has the snow tab set the day's storm type (light / heavy / 4"+)
+// from their own account. Everything else on the board (routes, assigning, setup) stays owner-only.
+export const EXTRA_PERMISSIONS = ["invoice", "snowStorm"] as const;
 export type ExtraPermission = (typeof EXTRA_PERMISSIONS)[number];
 export function isValidPermission(p: string): p is ValidTab | ExtraPermission {
   return isValidTab(p) || (EXTRA_PERMISSIONS as readonly string[]).includes(p);

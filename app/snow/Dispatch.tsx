@@ -72,7 +72,7 @@ function TimeChip({ loc, now }: { loc: DispatchLocation; now: number }) {
 // every route with its progress, who has how many, and the controls to import locations and assign them.
 
 type Here = { lat: number; lng: number; acc: number } | null;
-type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; snowType?: SnowType };
+type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; canSetStorm?: boolean; snowType?: SnowType };
 
 const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
 
@@ -189,7 +189,31 @@ export default function Dispatch({
   if (!board) return isOwner ? <p className={g.empty}>Loading the snow list…</p> : null;
 
   if (!owner) {
-    return <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />;
+    // Crew always see which storm type is in effect (so they know which plow plan applies). If the owner
+    // gave this person the "set storm type" switch, they get the picker too; otherwise it's read-only.
+    // Either way they don't get the reset or setup controls — those stay with the owner.
+    const storm = board.snowType ?? "light";
+    return (
+      <div className={s.section} data-testid="dispatch-board">
+        <div className={s.dayRow}>
+          <span className={s.dayLabel}>Today&rsquo;s snow</span>
+          {board.canSetStorm ? (
+            <span className={s.viewToggle} role="group" aria-label="Today's snow type">
+              {SNOW_TYPES.map((t) => (
+                <button key={t} type="button" className={storm === t ? s.viewOn : ""} aria-pressed={storm === t} onClick={() => void setDay(t)} data-testid={`crew-day-${t}`}>
+                  {SNOW_TYPE_LABEL[t]}
+                </button>
+              ))}
+            </span>
+          ) : (
+            <span className={s.dayStatic} data-testid="crew-storm-type">
+              {SNOW_TYPE_LABEL[storm]}
+            </span>
+          )}
+        </div>
+        <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />
+      </div>
+    );
   }
 
   return (
