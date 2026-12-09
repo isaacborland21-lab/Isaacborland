@@ -1824,7 +1824,9 @@ function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; on
       try {
         const L = (await loadLeaflet()) as LeafletNS;
         if (cancelled || !boxRef.current) return;
-        const map = L.map(boxRef.current, { zoomControl: true });
+        // Give the map a view before adding any layer — Leaflet throws "set map center and zoom first"
+        // otherwise. fitBounds at the end tightens it to show every spot.
+        const map = L.map(boxRef.current, { zoomControl: true }).setView([locs[0].lat as number, locs[0].lng as number], 15);
         addAerial(L, map);
         (map as unknown as { createPane: (n: string) => void }).createPane("plowAll");
         const pane = (map as unknown as { getPane: (n: string) => HTMLElement | undefined }).getPane("plowAll");
