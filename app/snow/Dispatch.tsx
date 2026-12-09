@@ -761,6 +761,10 @@ function PlowPlanModal({
   const mapRef = useRef<{ remove: () => void; [k: string]: unknown } | null>(null);
   const LRef = useRef<LeafletNS | null>(null);
   const meRef = useRef<{ setLatLng: (ll: [number, number]) => void; remove: () => void } | null>(null);
+  // All plow strokes render into this one SVG renderer, which lives in a pane whose whole opacity is
+  // PLOW_OPACITY. Strokes themselves are drawn opaque, so where they overlap (a stroke crossing itself,
+  // or two strokes) the paint doesn't stack and darken — the pane is flattened first, then dimmed once.
+  const plowRendererRef = useRef<unknown>(null);
   const featsRef = useRef<PlanLayer[]>([]);
   const colorRef = useRef(color);
   colorRef.current = color;
@@ -786,11 +790,11 @@ function PlowPlanModal({
         f.geometry.type === "LineString"
           ? f.geometry.coordinates.map(([lng, lat]) => [lat, lng])
           : f.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
-      const hi = { color: f.properties.color, weight: weightPx(f.properties.width, map as unknown as LMap), opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" };
+      const hi = { color: f.properties.color, weight: weightPx(f.properties.width, map as unknown as LMap), opacity: 1, lineCap: "round", lineJoin: "round", renderer: plowRendererRef.current };
       const layer =
         f.geometry.type === "LineString"
           ? (L.polyline(ll, hi) as { addTo: (m: unknown) => unknown })
-          : (L.polygon(ll, { ...hi, fillOpacity: 0.25 }) as { addTo: (m: unknown) => unknown });
+          : (L.polygon(ll, { ...hi, fillOpacity: 0.5 }) as { addTo: (m: unknown) => unknown });
       layer.addTo(map);
       featsRef.current.push({ feature: f, layer });
     }
@@ -826,6 +830,16 @@ function PlowPlanModal({
         LRef.current = L;
         const map = L.map(boxRef.current, { zoomControl: true }).setView([loc.lat, loc.lng], 19);
         L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
+        // A dedicated pane for the highlighter: its whole opacity is PLOW_OPACITY, so strokes drawn opaque
+        // into it look uniform however much they overlap, yet stay translucent. z-index 350 keeps it above
+        // the aerial tiles but below the pin markers (so the spot pin stays visible over the highlight).
+        (map as unknown as { createPane: (n: string) => void }).createPane("plowPlan");
+        const plowPane = (map as unknown as { getPane: (n: string) => HTMLElement | undefined }).getPane("plowPlan");
+        if (plowPane) {
+          plowPane.style.opacity = String(PLOW_OPACITY);
+          plowPane.style.zIndex = "350";
+        }
+        plowRendererRef.current = (L as unknown as { svg: (o: unknown) => unknown }).svg({ pane: "plowPlan" });
         L.circleMarker([loc.lat, loc.lng], { radius: 6, color: "#fff", weight: 2, fillColor: "#ff3b30", fillOpacity: 1, interactive: false }).addTo(map);
         mapRef.current = map;
         setStatus("ready");
@@ -848,7 +862,7 @@ function PlowPlanModal({
               /* capture is best-effort */
             }
             const ll = at(ev);
-            const layer = L.polyline([ll], { color: colorRef.current, weight: widthRef.current, opacity: PLOW_OPACITY, lineCap: "round", lineJoin: "round" }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
+            const layer = L.polyline([ll], { color: colorRef.current, weight: widthRef.current, opacity: 1, lineCap: "round", lineJoin: "round", renderer: plowRendererRef.current }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
             layer.addTo(map);
             cur = { pts: [[ll.lng, ll.lat]], width: widthRef.current, layer };
           },
