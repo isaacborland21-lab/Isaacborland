@@ -95,6 +95,7 @@ export default function Dispatch({
   const [err, setErr] = useState<string | null>(null);
   const [view, setView] = useState<"assign" | "work" | "manage">("assign");
   const [resetting, setResetting] = useState(false);
+  const [masterOpen, setMasterOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const loadedOnce = useRef(false);
 
@@ -232,6 +233,9 @@ export default function Dispatch({
               Manage
             </button>
           </span>
+          <button type="button" className={g.linkbtn} onClick={() => setMasterOpen(true)} data-testid="dispatch-master-open">
+            🗺 Master map
+          </button>
           <button type="button" className={g.linkbtn} onClick={() => void load()} data-testid="dispatch-refresh">
             Refresh
           </button>
@@ -270,6 +274,7 @@ export default function Dispatch({
           {toast}
         </div>
       )}
+      {masterOpen && <MasterMapModal board={board} here={here} onClose={() => setMasterOpen(false)} />}
     </div>
   );
 }
@@ -1781,6 +1786,115 @@ function OwnerLocationRow({
 }
 
 /** A spot's details in a focused window: rename, fix the address (re-pins the map), edit notes. */
+/**
+ * One aerial map with every spot and its plow plan for the current storm type — the master overview.
+ * Read-only: it draws from the board that's already loaded, so no extra fetch. Strokes use the same
+ * translucent pane trick as the per-spot editor, so overlaps stay uniform.
+ */
+function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; onClose: () => void }) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<{ remove: () => void } | null>(null);
+  // Snapshot the board at open so a 15s poll doesn't tear the map down and rebuild it.
+  const dataRef = useRef({ locs: board.locations, here });
+  const [state, setState] = useState<"loading" | "ready" | "empty" | "error">("loading");
+
+  const located = board.locations.filter((l) => l.lat !== null && l.lng !== null);
+  const withPlans = located.filter((l) => (l.plan?.features?.length ?? 0) > 0).length;
+  const stormLabel = SNOW_TYPE_LABEL[board.snowType ?? "light"];
+
+  useEffect(() => {
+    const locs = dataRef.current.locs.filter((l) => l.lat !== null && l.lng !== null);
+    const here0 = dataRef.current.here;
+    if (locs.length === 0) {
+      setState("empty");
+      return;
+    }
+    let cancelled = false;
+    const planLayers: { layer: { setStyle?: (o: unknown) => void }; meters: number }[] = [];
+    void (async () => {
+      try {
+        const L = (await loadLeaflet()) as LeafletNS;
+        if (cancelled || !boxRef.current) return;
+        const map = L.map(boxRef.current, { zoomControl: true });
+        L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
+        (map as unknown as { createPane: (n: string) => void }).createPane("plowAll");
+        const pane = (map as unknown as { getPane: (n: string) => HTMLElement | undefined }).getPane("plowAll");
+        if (pane) {
+          pane.style.opacity = String(PLOW_OPACITY);
+          pane.style.zIndex = "350";
+        }
+        const renderer = (L as unknown as { svg: (o: unknown) => unknown }).svg({ pane: "plowAll" });
+        const bounds: [number, number][] = [];
+        for (const l of locs) {
+          const lat = l.lat as number;
+          const lng = l.lng as number;
+          bounds.push([lat, lng]);
+          const fc = l.plan;
+          if (fc?.features) {
+            for (const f of fc.features) {
+              const ll =
+                f.geometry.type === "LineString"
+                  ? f.geometry.coordinates.map(([lo, la]) => [la, lo])
+                  : f.geometry.coordinates[0].map(([lo, la]) => [la, lo]);
+              const style = { color: f.properties.color, weight: weightPx(f.properties.width, map as unknown as LMap), opacity: 1, lineCap: "round", lineJoin: "round", renderer };
+              const layer =
+                f.geometry.type === "LineString"
+                  ? (L.polyline(ll, style) as { addTo: (m: unknown) => void; setStyle?: (o: unknown) => void })
+                  : (L.polygon(ll, { ...style, fillOpacity: 0.5 }) as { addTo: (m: unknown) => void; setStyle?: (o: unknown) => void });
+              layer.addTo(map);
+              planLayers.push({ layer, meters: f.properties.width });
+            }
+          }
+          const color = l.status === "done" ? "#34c759" : l.status === "in_progress" ? "#0a84ff" : "#ff9f0a";
+          const dot = L.circleMarker([lat, lng], { radius: 6, color: "#fff", weight: 2, fillColor: color, fillOpacity: 1 }) as { addTo: (m: unknown) => void; bindTooltip: (t: string, o?: unknown) => void };
+          dot.addTo(map);
+          dot.bindTooltip(l.name, { direction: "top" });
+        }
+        if (here0) L.circleMarker([here0.lat, here0.lng], { radius: 7, color: "#fff", weight: 3, fillColor: "#0a84ff", fillOpacity: 1, interactive: false }).addTo(map);
+        (map as unknown as { fitBounds: (b: unknown, o?: unknown) => void }).fitBounds(bounds, { padding: [40, 40], maxZoom: 19 });
+        const restyle = () => {
+          for (const p of planLayers) p.layer.setStyle?.({ weight: weightPx(p.meters, map as unknown as LMap) });
+        };
+        (map as { on: (e: string, cb: () => void) => void }).on("zoomend", restyle);
+        mapRef.current = map as unknown as { remove: () => void };
+        setState("ready");
+        setTimeout(() => (map as unknown as { invalidateSize: (o?: unknown) => void }).invalidateSize({ animate: false }), 60);
+      } catch {
+        if (!cancelled) setState("error");
+      }
+    })();
+    return () => {
+      cancelled = true;
+      mapRef.current?.remove();
+      mapRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div className={s.modal} role="dialog" aria-modal="true" aria-label="Master plow map" onClick={onClose} data-testid="dispatch-master-modal">
+      <div className={`${s.modalCard} ${s.modalWide}`} onClick={(e) => e.stopPropagation()}>
+        <div className={s.modalHead}>
+          <h4>Master plow map</h4>
+          <button type="button" className={s.modalClose} onClick={onClose} aria-label="Close" data-testid="dispatch-master-close">
+            ×
+          </button>
+        </div>
+        <p className={s.pinLine} data-testid="dispatch-master-legend">
+          Every spot&rsquo;s {stormLabel.toLowerCase()} plow plan on one map. {located.length} spot{located.length === 1 ? "" : "s"} pinned · {withPlans} with a plan drawn. Pins: amber = to&nbsp;do, blue = in&nbsp;progress, green = done.
+        </p>
+        {state === "empty" ? (
+          <p className={s.pinLine}>No spots have a map pin yet. Add an address on a spot (Edit → Find on map) so it shows here.</p>
+        ) : state === "error" ? (
+          <p className={s.formErr}>Couldn&rsquo;t load the map. Check your connection and try again.</p>
+        ) : (
+          <div ref={boxRef} className={s.planMap} data-testid="dispatch-master-map" />
+        )}
+      </div>
+    </div>
+  );
+}
+
 const BOZEMAN = { lat: 45.679, lng: -111.038 };
 
 /** A small aerial map with a draggable marker — tap or drag to set a spot's pin. */
