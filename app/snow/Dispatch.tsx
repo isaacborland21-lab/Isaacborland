@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
-import { LeafletNS, SAT_ATTRIBUTION, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
+import { LeafletNS, SAT_ATTRIBUTION, SAT_PLACES_URL, SAT_STREETS_URL, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
 import { fmtDistance, metersBetween } from "@/lib/snow";
 import {
   Crew,
@@ -749,6 +749,15 @@ function PhotoLightbox({ photos, index, onIndex, onClose }: { photos: LocationPh
 
 type PlanLayer = { feature: PlanFeature; layer: unknown };
 type LMap = { getCenter: () => { lat: number }; getZoom: () => number };
+
+/** Aerial imagery with transparent street-name and place-name overlays on top, added to the map. */
+function addAerial(L: LeafletNS, map: unknown) {
+  const opts = { maxZoom: 21, maxNativeZoom: 19 };
+  const tl = (L as unknown as { tileLayer: (u: string, o: unknown) => { addTo: (m: unknown) => void } }).tileLayer;
+  tl(SAT_TILE_URL, { ...opts, attribution: SAT_ATTRIBUTION }).addTo(map);
+  tl(SAT_STREETS_URL, opts).addTo(map); // roads + street names
+  tl(SAT_PLACES_URL, opts).addTo(map); // city / neighborhood names
+}
 // Ground metres per screen pixel at the map's current zoom/latitude (Web-Mercator).
 const metersPerPixel = (m: LMap) => (156543.03392 * Math.cos((m.getCenter().lat * Math.PI) / 180)) / 2 ** m.getZoom();
 // Screen-pixel stroke weight for a stroke that should cover `meters` of ground, clamped so it stays visible.
@@ -858,7 +867,7 @@ function PlowPlanModal({
         if (cancelled || !boxRef.current) return;
         LRef.current = L;
         const map = L.map(boxRef.current, { zoomControl: true }).setView([loc.lat, loc.lng], 19);
-        L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
+        addAerial(L, map);
         // A dedicated pane for the highlighter: its whole opacity is PLOW_OPACITY, so strokes drawn opaque
         // into it look uniform however much they overlap, yet stay translucent. z-index 350 keeps it above
         // the aerial tiles but below the pin markers (so the spot pin stays visible over the highlight).
@@ -1816,7 +1825,7 @@ function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; on
         const L = (await loadLeaflet()) as LeafletNS;
         if (cancelled || !boxRef.current) return;
         const map = L.map(boxRef.current, { zoomControl: true });
-        L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
+        addAerial(L, map);
         (map as unknown as { createPane: (n: string) => void }).createPane("plowAll");
         const pane = (map as unknown as { getPane: (n: string) => HTMLElement | undefined }).getPane("plowAll");
         if (pane) {
@@ -1909,7 +1918,7 @@ function AerialPinMap({ value, onChange }: { value: { lat: number; lng: number }
         if (cancelled || !boxRef.current) return;
         const start = value ?? BOZEMAN;
         const map = L.map(boxRef.current, { zoomControl: true }).setView([start.lat, start.lng], value ? 19 : 15);
-        L.tileLayer(SAT_TILE_URL, { maxZoom: 21, maxNativeZoom: 19, attribution: SAT_ATTRIBUTION }).addTo(map);
+        addAerial(L, map);
         const icon = L.divIcon({ className: s.pinMarker, html: "", iconSize: [22, 22], iconAnchor: [11, 11] });
         const marker = L.marker([start.lat, start.lng], { draggable: true, icon }).addTo(map);
         marker.on("dragend", () => {
