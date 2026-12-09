@@ -107,6 +107,10 @@ export const TILE_ATTRIBUTION = "&copy; OpenStreetMap";
 // Aerial imagery for drawing plow plans on the actual lot. Esri World Imagery is free and needs no key.
 export const SAT_TILE_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 export const SAT_ATTRIBUTION = "Imagery &copy; Esri";
+// Transparent reference overlays to lay over the aerial imagery so street and place names show.
+// World_Transportation = roads + street names; World_Boundaries_and_Places = city/neighborhood labels.
+export const SAT_STREETS_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}";
+export const SAT_PLACES_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
 
 // ---------- Photos ----------
 
