@@ -36,11 +36,11 @@ export async function GET() {
 
   if (who.owner) {
     const crew = await loadCrew();
-    return NextResponse.json({ routes: allRoutes, locations: rows.map(toLoc), crew, owner: true, canManage: true, snowType }, { headers: noStore });
+    return NextResponse.json({ routes: allRoutes, locations: rows.map(toLoc), crew, owner: true, canManage: true, canSetStorm: who.canSetStorm, snowType }, { headers: noStore });
   }
   const mine = visible.map(toLoc);
   const routeIds = new Set(mine.map((l) => l.route_id));
-  return NextResponse.json({ routes: allRoutes.filter((r) => routeIds.has(r.id)), locations: mine, crew: [], owner: false, canManage: false, snowType }, { headers: noStore });
+  return NextResponse.json({ routes: allRoutes.filter((r) => routeIds.has(r.id)), locations: mine, crew: [], owner: false, canManage: false, canSetStorm: who.canSetStorm, snowType }, { headers: noStore });
 }
 
 /** Owner: create a dispatch route (a named group of locations), optionally tied to a route PDF. */

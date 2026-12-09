@@ -130,7 +130,7 @@ const tabLabelForKey: Record<EditableTab, Tab> = {
 
 type PublicMetadata = {
   owner?: boolean;
-  tabAdmin?: Partial<Record<EditableTab | "invoice", boolean>>;
+  tabAdmin?: Partial<Record<EditableTab | "invoice" | "snowStorm", boolean>>;
 };
 
 type AdminUser = {
@@ -138,7 +138,7 @@ type AdminUser = {
   email: string;
   firstName: string | null;
   owner: boolean;
-  tabAdmin: Partial<Record<EditableTab | "invoice", boolean>>;
+  tabAdmin: Partial<Record<EditableTab | "invoice" | "snowStorm", boolean>>;
 };
 
 // What the Admin tab's "View as" selector lets the owner preview: either a
@@ -392,7 +392,7 @@ function ContactTab({
 
 const editableTabKeys = ["home", "projects", "graffiti", "workorders", "lawn", "otherjobs", "snow", "sidewalks", "food", "poker", "about", "contact"] as const;
 // What the Admin tab can switch on per user: every tab, plus "invoice" (the invoice + prices for the job tabs that person has).
-const permissionKeys = [...editableTabKeys, "invoice"] as const;
+const permissionKeys = [...editableTabKeys, "invoice", "snowStorm"] as const;
 const permissionLabel: Record<(typeof permissionKeys)[number], string> = {
   home: "home",
   projects: "projects",
@@ -407,6 +407,7 @@ const permissionLabel: Record<(typeof permissionKeys)[number], string> = {
   about: "about",
   contact: "contact",
   invoice: "invoice (prices)",
+  snowStorm: "set storm type (snow)",
 };
 
 function AdminTab({

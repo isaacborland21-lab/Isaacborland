@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { PublicMetadata } from "@/lib/supabaseAdmin";
 import { Db, displayName, fail } from "@/lib/graffitiServer";
 import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, PlanGeojson, SnowType, canManageDispatch, cleanPlanGeojson, cleanSnowType, cleanSnowTypes } from "@/lib/snowDispatch";
-import { SNOW_BUCKET, canUseSnow } from "@/lib/snow";
+import { SNOW_BUCKET, canSetStorm, canUseSnow } from "@/lib/snow";
 
 // Server-only helpers for the Snow dispatch API routes. Never import from a client component.
 
@@ -16,7 +16,7 @@ export const LOC_COLS =
   "id, route_id, name, lat, lng, pdf_page, assigned_to, assigned_name, status, started_at, started_by_name, done_at, done_by_name, position, notes, address, inactive_types";
 export const LOC_PHOTO_COLS = "id, location_id, name, position, created_at";
 
-export type DispatchWho = { userId: string; owner: boolean; name: string };
+export type DispatchWho = { userId: string; owner: boolean; name: string; canSetStorm: boolean };
 
 /** Signed in AND allowed on the Snow tab. With `manage`, only the owner passes (routes, import, assigning). */
 export async function requireDispatch(manage = false): Promise<DispatchWho | NextResponse> {
@@ -28,7 +28,7 @@ export async function requireDispatch(manage = false): Promise<DispatchWho | Nex
   if (manage ? !canManageDispatch(meta) : !canUseSnow(meta)) {
     return fail(manage ? "Only Isaac can change the dispatch board." : "Not permitted to see the snow list.", 403);
   }
-  return { userId: me.userId, owner: meta.owner === true, name: me.name };
+  return { userId: me.userId, owner: meta.owner === true, name: me.name, canSetStorm: canSetStorm(meta) };
 }
 
 // The crew list only changes when someone's switches change in Admin, so one lookup a minute (per server
