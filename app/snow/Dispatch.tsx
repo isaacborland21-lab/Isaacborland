@@ -763,6 +763,16 @@ const metersPerPixel = (m: LMap) => (156543.03392 * Math.cos((m.getCenter().lat 
 // Screen-pixel stroke weight for a stroke that should cover `meters` of ground, clamped so it stays visible.
 const weightPx = (meters: number, m: LMap) => Math.max(1.5, Math.min(240, meters / metersPerPixel(m)));
 
+/** The drawing tools for a plow plan. null = no tool (pan/look only). */
+type Tool = "brush" | "line" | "rect" | "oval" | "erase" | null;
+const TOOLS: [Exclude<Tool, null>, string][] = [
+  ["brush", "✏️ Brush"],
+  ["line", "／ Line"],
+  ["rect", "▭ Box"],
+  ["oval", "◯ Oval"],
+  ["erase", "⌫ Erase"],
+];
+
 /** Aerial map of one spot with the plow plan drawn on it. Owner can draw per snow type; crew view is read-only. */
 function PlowPlanModal({
   loc,
@@ -788,7 +798,8 @@ function PlowPlanModal({
   const [confirmDel, setConfirmDel] = useState(false);
   const [color, setColor] = useState<string>(PLOW_COLORS[0]);
   const [width, setWidth] = useState<number>(DEFAULT_PLOW_WIDTH);
-  const [drawMode, setDrawMode] = useState(false);
+  const [tool, setTool] = useState<Tool>(null);
+  const drawMode = tool !== null;
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errText, setErrText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -810,7 +821,31 @@ function PlowPlanModal({
   widthRef.current = width;
   const drawModeRef = useRef(drawMode);
   drawModeRef.current = drawMode;
+  const toolRef = useRef<Tool>(tool);
+  toolRef.current = tool;
   const hasPin = loc.lat !== null && loc.lng !== null;
+
+  // Remove one drawn shape (used by the eraser — clicking a shape with the Erase tool active).
+  const removeFeatureLayer = useCallback((layer: unknown) => {
+    const i = featsRef.current.findIndex((f) => f.layer === layer);
+    if (i === -1) return;
+    (mapRef.current as { removeLayer?: (l: unknown) => void } | null)?.removeLayer?.(featsRef.current[i].layer);
+    featsRef.current.splice(i, 1);
+    setCount(featsRef.current.length);
+    setDirty(true);
+  }, []);
+
+  // Make a shape erasable: a click on it removes it, but only while the Erase tool is selected.
+  const attachErase = useCallback(
+    (layer: { on?: (e: string, cb: (ev: unknown) => void) => void }) => {
+      layer.on?.("click", (ev: unknown) => {
+        if (toolRef.current !== "erase") return;
+        (LRef.current as unknown as { DomEvent?: { stop?: (e: unknown) => void } } | null)?.DomEvent?.stop?.(ev);
+        removeFeatureLayer(layer);
+      });
+    },
+    [removeFeatureLayer],
+  );
 
   const clearLayers = useCallback(() => {
     const map = mapRef.current as { removeLayer?: (l: unknown) => void } | null;
@@ -834,10 +869,11 @@ function PlowPlanModal({
           ? (L.polyline(ll, hi) as { addTo: (m: unknown) => unknown })
           : (L.polygon(ll, { ...hi, fillOpacity: 0.5 }) as { addTo: (m: unknown) => unknown });
       layer.addTo(map);
+      attachErase(layer as unknown as { on?: (e: string, cb: (ev: unknown) => void) => void });
       featsRef.current.push({ feature: f, layer });
     }
     setCount(featsRef.current.length);
-  }, []);
+  }, [attachErase]);
 
   const loadType = useCallback(
     async (t: SnowType) => {
@@ -883,16 +919,56 @@ function PlowPlanModal({
         setStatus("ready");
         await loadType(type);
 
-        // freehand drawing with pointer events (works for mouse and touch)
+        // Drawing with pointer events (works for mouse and touch). The active tool decides the shape.
         const el = map.getContainer() as HTMLElement;
-        let cur: { pts: [number, number][]; width: number; layer: { addLatLng: (ll: unknown) => void; options: { color: string } } } | null = null;
+        type Draw = {
+          tool: Exclude<Tool, null | "erase">;
+          start: { lat: number; lng: number };
+          pts: [number, number][];
+          width: number;
+          color: string;
+          isPoly: boolean;
+          layer: { addLatLng?: (ll: unknown) => void; setLatLngs?: (ll: unknown) => void };
+        };
+        let cur: Draw | null = null;
         // Leaflet's own event→latlng mapping: accounts for the container's exact position, borders and
-        // page scroll, so the drawn line stays under the cursor/finger (manual rect math drifted).
+        // page scroll, so the drawn shape stays under the cursor/finger (manual rect math drifted).
         const at = (ev: PointerEvent) => (map as { mouseEventToLatLng: (e: unknown) => { lat: number; lng: number } }).mouseEventToLatLng(ev);
+        const ringRect = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): [number, number][] => [
+          [a.lng, a.lat],
+          [b.lng, a.lat],
+          [b.lng, b.lat],
+          [a.lng, b.lat],
+        ];
+        const ringOval = (a: { lat: number; lng: number }, b: { lat: number; lng: number }): [number, number][] => {
+          const cx = (a.lng + b.lng) / 2;
+          const cy = (a.lat + b.lat) / 2;
+          const rx = Math.abs(b.lng - a.lng) / 2;
+          const ry = Math.abs(b.lat - a.lat) / 2;
+          const out: [number, number][] = [];
+          const N = 48;
+          for (let i = 0; i < N; i++) {
+            const th = (i / N) * Math.PI * 2;
+            out.push([cx + rx * Math.cos(th), cy + ry * Math.sin(th)]);
+          }
+          return out;
+        };
+        const toLL = (ring: [number, number][]) => ring.map(([lng, lat]) => [lat, lng]);
+        const spanOk = (pts: [number, number][]) => {
+          let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+          for (const [x, y] of pts) {
+            if (x < minx) minx = x;
+            if (x > maxx) maxx = x;
+            if (y < miny) miny = y;
+            if (y > maxy) maxy = y;
+          }
+          return maxx - minx > 1e-9 && maxy - miny > 1e-9;
+        };
         el.addEventListener(
           "pointerdown",
           (ev) => {
-            if (!drawModeRef.current) return;
+            const t = toolRef.current;
+            if (!t || t === "erase") return; // erase = tap a shape (handled on the shape itself)
             ev.preventDefault(); // don't let the touch start a scroll/pan
             try {
               el.setPointerCapture(ev.pointerId);
@@ -900,9 +976,16 @@ function PlowPlanModal({
               /* capture is best-effort */
             }
             const ll = at(ev);
-            const layer = L.polyline([ll], { color: colorRef.current, weight: widthRef.current, opacity: 1, lineCap: "round", lineJoin: "round", renderer: plowRendererRef.current }) as { addTo: (m: unknown) => void; addLatLng: (ll: unknown) => void; options: { color: string } };
+            const isPoly = t === "rect" || t === "oval";
+            const style = { color: colorRef.current, weight: widthRef.current, opacity: 1, lineCap: "round", lineJoin: "round", renderer: plowRendererRef.current };
+            const layer = (isPoly ? L.polygon([[[ll.lat, ll.lng]]], { ...style, fillOpacity: 0.5 }) : L.polyline([[ll.lat, ll.lng]], style)) as {
+              addTo: (m: unknown) => void;
+              addLatLng?: (ll: unknown) => void;
+              setLatLngs?: (ll: unknown) => void;
+            };
             layer.addTo(map);
-            cur = { pts: [[ll.lng, ll.lat]], width: widthRef.current, layer };
+            attachErase(layer as unknown as { on?: (e: string, cb: (ev: unknown) => void) => void });
+            cur = { tool: t, start: { lat: ll.lat, lng: ll.lng }, pts: [[ll.lng, ll.lat]], width: widthRef.current, color: colorRef.current, isPoly, layer };
           },
           { passive: false },
         );
@@ -912,14 +995,24 @@ function PlowPlanModal({
             if (!cur) return;
             ev.preventDefault(); // keep the page/modal from scrolling mid-stroke on touch
             const ll = at(ev);
-            cur.pts.push([ll.lng, ll.lat]);
-            cur.layer.addLatLng(ll);
+            const c = cur;
+            if (c.tool === "brush") {
+              c.pts.push([ll.lng, ll.lat]);
+              c.layer.addLatLng?.(ll);
+            } else if (c.tool === "line") {
+              c.pts = [[c.start.lng, c.start.lat], [ll.lng, ll.lat]];
+              c.layer.setLatLngs?.([[c.start.lat, c.start.lng], [ll.lat, ll.lng]]);
+            } else {
+              const ring = c.tool === "rect" ? ringRect(c.start, ll) : ringOval(c.start, ll);
+              c.pts = ring;
+              c.layer.setLatLngs?.(toLL(ring));
+            }
           },
           { passive: false },
         );
         // Stop a touch-drag from scrolling the page before the browser even reports a pointer event.
         el.addEventListener("touchmove", (ev) => drawModeRef.current && ev.preventDefault(), { passive: false });
-        // Re-weight every stroke for the current zoom so a drawn highlight keeps covering the same ground.
+        // Re-weight every stroke for the current zoom so a drawn shape keeps covering the same ground.
         const restyle = () => {
           for (const it of featsRef.current) (it.layer as { setStyle?: (o: unknown) => void }).setStyle?.({ weight: weightPx(it.feature.properties.width, map as unknown as LMap) });
         };
@@ -927,13 +1020,26 @@ function PlowPlanModal({
           if (!cur) return;
           const d = cur;
           cur = null;
-          if (d.pts.length < 2) {
+          const enough =
+            d.tool === "brush"
+              ? d.pts.length >= 2
+              : d.tool === "line"
+                ? d.pts.length === 2 && (d.pts[0][0] !== d.pts[1][0] || d.pts[0][1] !== d.pts[1][1])
+                : d.pts.length >= 3 && spanOk(d.pts);
+          if (!enough) {
             (map as { removeLayer: (l: unknown) => void }).removeLayer(d.layer);
             return;
           }
-          // Store the stroke as a ground width (metres) so it stays locked to the lot when zooming.
+          // Store the shape as a ground width (metres) so it stays locked to the lot when zooming.
           const meters = d.width * metersPerPixel(map as unknown as LMap);
-          featsRef.current.push({ feature: { type: "Feature", geometry: { type: "LineString", coordinates: d.pts }, properties: { color: d.layer.options.color, width: meters } }, layer: d.layer });
+          featsRef.current.push({
+            feature: {
+              type: "Feature",
+              geometry: d.isPoly ? { type: "Polygon", coordinates: [[...d.pts, d.pts[0]]] } : { type: "LineString", coordinates: d.pts },
+              properties: { color: d.color, width: meters },
+            },
+            layer: d.layer,
+          });
           setCount(featsRef.current.length);
           setDirty(true);
           restyle();
@@ -1008,7 +1114,7 @@ function PlowPlanModal({
       say("Save or discard your drawing first.");
       return;
     }
-    setDrawMode(false);
+    setTool(null);
     setConfirmDel(false);
     setType(t);
     setApplyTo([t]);
@@ -1101,10 +1207,22 @@ function PlowPlanModal({
           <>
             <div ref={boxRef} className={`${s.planMap} ${drawMode ? s.planDrawing : ""}`} data-testid="dispatch-plan-map" />
             {canEdit && (
+              <>
               <div className={s.planTools}>
-                <button type="button" className={drawMode ? s.viewOn : `${g.btn} ${g.sec}`} onClick={() => setDrawMode((d) => !d)} data-testid="dispatch-plan-draw">
-                  {drawMode ? "Drawing… (tap to stop)" : "✏️ Draw"}
-                </button>
+                <span className={s.toolGroup} role="group" aria-label="Drawing tool">
+                  {TOOLS.map(([t, label]) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className={tool === t ? s.viewOn : `${g.btn} ${g.sec}`}
+                      aria-pressed={tool === t}
+                      onClick={() => setTool((c) => (c === t ? null : t))}
+                      data-testid={`dispatch-plan-tool-${t}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </span>
                 <span className={s.swatches}>
                   {PLOW_COLORS.map((c) => (
                     <button
@@ -1115,7 +1233,7 @@ function PlowPlanModal({
                       aria-label={`Color ${c}`}
                       onClick={() => {
                         setColor(c);
-                        setDrawMode(true);
+                        setTool((t) => (t && t !== "erase" ? t : "brush"));
                       }}
                     />
                   ))}
@@ -1130,7 +1248,7 @@ function PlowPlanModal({
                       aria-pressed={w === width}
                       onClick={() => {
                         setWidth(w);
-                        setDrawMode(true);
+                        setTool((t) => (t && t !== "erase" ? t : "brush"));
                       }}
                       data-testid={`dispatch-plan-size-${i}`}
                     >
@@ -1145,6 +1263,16 @@ function PlowPlanModal({
                   Clear
                 </button>
               </div>
+              {tool && (
+                <p className={s.pinLine} data-testid="dispatch-plan-hint">
+                  {tool === "erase"
+                    ? "Tap any shape on the map to erase it."
+                    : tool === "brush"
+                      ? "Draw freehand. Tap Brush again to stop and pan the map."
+                      : `Drag to draw ${tool === "line" ? "a straight line" : tool === "rect" ? "a box" : "an oval"}. Tap ${tool === "line" ? "Line" : tool === "rect" ? "Box" : "Oval"} again to stop.`}
+                </p>
+              )}
+              </>
             )}
             {canEdit && (
               <div className={s.saveBar}>
