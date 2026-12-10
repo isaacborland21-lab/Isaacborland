@@ -3,7 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
 import { ROUTE_ID_RE } from "@/lib/snow";
 import { cleanRouteName } from "@/lib/snowDispatch";
-import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, loadPlanTypes, loadPlans, loadSnowType, noStore, requireDispatch, toLocation, toRoute } from "@/lib/snowDispatchServer";
+import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, loadPlaces, loadPlanTypes, loadPlans, loadSnowType, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -29,10 +29,14 @@ export async function GET() {
   // Crew only sees its own spots that are plowed in today's storm; the owner sees everything (and edits it).
   const inToday = (r: Record<string, unknown>) => !(Array.isArray(r.inactive_types) ? r.inactive_types : []).includes(snowType);
   const visible = who.owner ? rows : rows.filter((r) => (r as { assigned_to?: string }).assigned_to === who.userId && inToday(r));
-  const ids = visible.map((r) => Number((r as { id: unknown }).id));
-  const [photos, plans, planTypes] = await Promise.all([loadLocationPhotos(db, ids), loadPlans(db, ids, snowType), loadPlanTypes(db, ids)]);
-  const toLoc = (r: Record<string, unknown>) =>
-    toLocation(r, who.userId, photos.get(Number(r.id)) ?? [], plans.get(Number(r.id)) ?? null, planTypes.get(Number(r.id)) ?? []);
+  // Spot name/pin/notes + map + photos are shared per place, so load them by place id and hand each
+  // placement its place's data.
+  const placeIds = Array.from(new Set(visible.map((r) => Number((r as { place_id: unknown }).place_id))));
+  const [places, photos, plans, planTypes] = await Promise.all([loadPlaces(db, placeIds), loadLocationPhotos(db, placeIds), loadPlans(db, placeIds, snowType), loadPlanTypes(db, placeIds)]);
+  const toLoc = (r: Record<string, unknown>) => {
+    const pid = Number(r.place_id);
+    return toLocation(withPlace(r, places), who.userId, photos.get(pid) ?? [], plans.get(pid) ?? null, planTypes.get(pid) ?? []);
+  };
 
   if (who.owner) {
     const crew = await loadCrew();

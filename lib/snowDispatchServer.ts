@@ -12,9 +12,35 @@ import { SNOW_BUCKET, canSetStorm, canUseSnow } from "@/lib/snow";
 export const SNOW_PHOTO_BUCKET = SNOW_BUCKET;
 
 export const ROUTE_COLS = "id, name, position, pdf_route_id, created_at";
+// A location row is now a placement on a route: it carries status/assignment/position + a link to the shared
+// place. The place's name/address/pin/notes are loaded separately (loadPlaces) and attached before toLocation;
+// the shared map + photos are loaded by place id.
 export const LOC_COLS =
-  "id, route_id, name, lat, lng, pdf_page, assigned_to, assigned_name, status, started_at, started_by_name, done_at, done_by_name, position, notes, address, inactive_types";
+  "id, route_id, place_id, label, assigned_to, assigned_name, status, started_at, started_by_name, done_at, done_by_name, position, inactive_types";
+export const PLACE_COLS = "id, name, address, lat, lng, notes, created_at";
 export const LOC_PHOTO_COLS = "id, location_id, name, position, created_at";
+export const PLACE_PHOTO_COLS = "id, place_id, name, position, created_at";
+
+export type PlaceFields = { name: string; address: string | null; lat: number | null; lng: number | null; notes: string | null };
+
+/** The shared spot fields for a set of place ids, to attach to each placement row before toLocation. */
+export async function loadPlaces(db: Db, placeIds: number[]): Promise<Map<number, PlaceFields>> {
+  const byId = new Map<number, PlaceFields>();
+  if (placeIds.length === 0) return byId;
+  const res = await db.from("snow_dispatch_places").select(PLACE_COLS).in("id", placeIds);
+  if (res.error || !res.data) return byId;
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  for (const row of res.data) {
+    const r = row as Record<string, unknown>;
+    byId.set(Number(r.id), { name: String(r.name), address: (r.address as string | null) ?? null, lat: num(r.lat), lng: num(r.lng), notes: (r.notes as string | null) ?? null });
+  }
+  return byId;
+}
+
+/** Attach a place's shared fields onto a placement row (so toLocation can read row.place). */
+export function withPlace(row: Record<string, unknown>, places: Map<number, PlaceFields>): Record<string, unknown> {
+  return { ...row, place: places.get(Number(row.place_id)) ?? null };
+}
 
 export type DispatchWho = { userId: string; owner: boolean; name: string; canSetStorm: boolean };
 
@@ -75,18 +101,33 @@ export function toLocation(
   plan: PlanGeojson | null = null,
   plan_types: SnowType[] = [],
 ): DispatchLocation {
-  const r = row as unknown as DispatchLocation;
+  const r = row as Record<string, unknown>;
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  // Supabase embeds the FK target as an object (or array on some clients); normalise to one place.
+  const pRaw = (r.place ?? null) as Record<string, unknown> | Record<string, unknown>[] | null;
+  const place = (Array.isArray(pRaw) ? pRaw[0] : pRaw) ?? {};
+  const placeName = (place.name as string | null) ?? "";
+  const label = (r.label as string | null) ?? null;
   return {
-    ...r,
     id: Number(r.id),
     route_id: Number(r.route_id),
-    lat: num(r.lat),
-    lng: num(r.lng),
-    pdf_page: num(r.pdf_page),
+    place_id: Number(r.place_id),
+    place_name: placeName,
+    name: label || placeName,
+    lat: num(place.lat),
+    lng: num(place.lng),
+    pdf_page: null,
+    assigned_to: (r.assigned_to as string | null) ?? null,
+    assigned_name: (r.assigned_name as string | null) ?? null,
+    status: (r.status as DispatchLocation["status"]) ?? "todo",
+    started_at: (r.started_at as string | null) ?? null,
+    started_by_name: (r.started_by_name as string | null) ?? null,
+    done_at: (r.done_at as string | null) ?? null,
+    done_by_name: (r.done_by_name as string | null) ?? null,
     position: Number(r.position ?? 0),
-    address: (r.address as string | null) ?? null,
-    inactive_types: cleanSnowTypes((row as { inactive_types?: unknown }).inactive_types),
+    notes: (place.notes as string | null) ?? null,
+    address: (place.address as string | null) ?? null,
+    inactive_types: cleanSnowTypes(r.inactive_types),
     mine: !!r.assigned_to && r.assigned_to === userId,
     photos,
     plan,
@@ -100,53 +141,53 @@ export async function loadSnowType(db: Db): Promise<SnowType> {
   return (!res.error && cleanSnowType(res.data?.value)) || "light";
 }
 
-/** Plans for a set of locations at one snow type (the drawing the crew follows), grouped by location id. */
-export async function loadPlans(db: Db, locationIds: number[], type: SnowType): Promise<Map<number, PlanGeojson>> {
-  const byLoc = new Map<number, PlanGeojson>();
-  if (locationIds.length === 0) return byLoc;
-  const res = await db.from("snow_dispatch_location_plans").select("location_id, geojson").in("location_id", locationIds).eq("snow_type", type);
-  if (res.error || !res.data) return byLoc;
-  for (const row of res.data) byLoc.set(Number((row as Record<string, unknown>).location_id), cleanPlanGeojson((row as Record<string, unknown>).geojson));
-  return byLoc;
+/** Shared plans for a set of places at one snow type (the drawing the crew follows), grouped by place id. */
+export async function loadPlans(db: Db, placeIds: number[], type: SnowType): Promise<Map<number, PlanGeojson>> {
+  const byPlace = new Map<number, PlanGeojson>();
+  if (placeIds.length === 0) return byPlace;
+  const res = await db.from("snow_dispatch_place_plans").select("place_id, geojson").in("place_id", placeIds).eq("snow_type", type);
+  if (res.error || !res.data) return byPlace;
+  for (const row of res.data) byPlace.set(Number((row as Record<string, unknown>).place_id), cleanPlanGeojson((row as Record<string, unknown>).geojson));
+  return byPlace;
 }
 
-/** Which snow types each location already has a saved plan for, grouped by location id. */
-export async function loadPlanTypes(db: Db, locationIds: number[]): Promise<Map<number, SnowType[]>> {
-  const byLoc = new Map<number, SnowType[]>();
-  if (locationIds.length === 0) return byLoc;
-  const res = await db.from("snow_dispatch_location_plans").select("location_id, snow_type").in("location_id", locationIds);
-  if (res.error || !res.data) return byLoc;
+/** Which snow types each place already has a saved plan for, grouped by place id. */
+export async function loadPlanTypes(db: Db, placeIds: number[]): Promise<Map<number, SnowType[]>> {
+  const byPlace = new Map<number, SnowType[]>();
+  if (placeIds.length === 0) return byPlace;
+  const res = await db.from("snow_dispatch_place_plans").select("place_id, snow_type").in("place_id", placeIds);
+  if (res.error || !res.data) return byPlace;
   for (const row of res.data) {
-    const locId = Number((row as Record<string, unknown>).location_id);
+    const placeId = Number((row as Record<string, unknown>).place_id);
     const t = cleanSnowType((row as Record<string, unknown>).snow_type);
     if (!t) continue;
-    const list = byLoc.get(locId) ?? byLoc.set(locId, []).get(locId)!;
+    const list = byPlace.get(placeId) ?? byPlace.set(placeId, []).get(placeId)!;
     list.push(t);
   }
-  return byLoc;
+  return byPlace;
 }
 
 export function toLocationPhoto(row: Record<string, unknown>): LocationPhoto {
   return { id: Number(row.id), name: String(row.name), position: Number(row.position ?? 0), created_at: String(row.created_at) };
 }
 
-/** Photos for a set of locations, grouped by location id (oldest first). Empty map when there are none. */
-export async function loadLocationPhotos(db: Db, locationIds: number[]): Promise<Map<number, LocationPhoto[]>> {
-  const byLoc = new Map<number, LocationPhoto[]>();
-  if (locationIds.length === 0) return byLoc;
+/** Shared photos for a set of places, grouped by place id (oldest first). Empty map when there are none. */
+export async function loadLocationPhotos(db: Db, placeIds: number[]): Promise<Map<number, LocationPhoto[]>> {
+  const byPlace = new Map<number, LocationPhoto[]>();
+  if (placeIds.length === 0) return byPlace;
   const res = await db
-    .from("snow_dispatch_location_photos")
-    .select(LOC_PHOTO_COLS)
-    .in("location_id", locationIds)
+    .from("snow_dispatch_place_photos")
+    .select(PLACE_PHOTO_COLS)
+    .in("place_id", placeIds)
     .order("position", { ascending: true })
     .order("id", { ascending: true });
-  if (res.error || !res.data) return byLoc;
+  if (res.error || !res.data) return byPlace;
   for (const row of res.data) {
-    const locId = Number((row as Record<string, unknown>).location_id);
-    const list = byLoc.get(locId) ?? byLoc.set(locId, []).get(locId)!;
+    const placeId = Number((row as Record<string, unknown>).place_id);
+    const list = byPlace.get(placeId) ?? byPlace.set(placeId, []).get(placeId)!;
     list.push(toLocationPhoto(row as Record<string, unknown>));
   }
-  return byLoc;
+  return byPlace;
 }
 
 /** A friendlier message when the tables haven't been created yet. */

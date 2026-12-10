@@ -115,6 +115,11 @@ export type DispatchRoute = {
 export type DispatchLocation = {
   id: number;
   route_id: number;
+  /** The shared spot this placement points at. Many route-spots can share one place (one map, separate statuses). */
+  place_id: number;
+  /** The shared spot's name (the master-list name). */
+  place_name: string;
+  /** What this spot is called on this route (e.g. "Warbler lot"). Falls back to the place name. */
   name: string;
   lat: number | null;
   lng: number | null;
