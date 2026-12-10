@@ -152,7 +152,7 @@ export async function POST(request: Request, { params }: Ctx) {
   if (typeof body.text === "string") {
     const parsed = parseImportList(body.text);
     if (!parsed.ok) return fail(parsed.error, 400);
-    incoming = parsed.locations.map((l) => ({ name: l.name, lat: l.lat, lng: l.lng, address: l.address, notes: l.notes }));
+    incoming = parsed.locations.map((l) => ({ name: l.name }));
   } else if (Array.isArray(body.locations)) {
     for (const raw of body.locations) {
       if (!raw || typeof raw !== "object") continue;
