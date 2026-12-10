@@ -1,22 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { Db, fail, isResponse } from "@/lib/graffitiServer";
-import { ROUTE_ID_RE } from "@/lib/snow";
-import { loadRoutes } from "@/lib/snowServer";
-import {
-  Crew,
-  MAX_LOCATIONS_PER_ROUTE,
-  cleanAddress,
-  cleanLocName,
-  cleanNotes,
-  cleanPage,
-  cleanPin,
-  cleanRouteName,
-  matchPageFor,
-  matchPages,
-  parseImportList,
-} from "@/lib/snowDispatch";
-import { LOC_COLS, ROUTE_COLS, dbError, noStore, requireDispatch, toLocation, toRoute } from "@/lib/snowDispatchServer";
+import { Crew, MAX_LOCATIONS_PER_ROUTE, cleanAddress, cleanLocName, cleanNotes, cleanPin, cleanRouteName, parseImportList } from "@/lib/snowDispatch";
+import { LOC_COLS, ROUTE_COLS, dbError, loadPlaces, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +18,6 @@ export async function PUT(request: Request, { params }: Ctx) {
 
   let body: {
     name?: unknown;
-    pdf_route_id?: unknown;
     position?: unknown;
     assign?: unknown; // Clerk user id, or null to unassign the whole route
     assign_name?: unknown;
@@ -53,32 +38,12 @@ export async function PUT(request: Request, { params }: Ctx) {
     if (!n.ok) return fail(n.error, 400);
     patch.name = n.name;
   }
-  if (has("pdf_route_id")) patch.pdf_route_id = typeof body.pdf_route_id === "string" && ROUTE_ID_RE.test(body.pdf_route_id) ? body.pdf_route_id : null;
   if (has("position") && Number.isFinite(Number(body.position))) patch.position = Math.max(0, Math.round(Number(body.position)));
   if (Object.keys(patch).length) {
     patch.updated_at = new Date().toISOString();
     const up = await db.from("snow_dispatch_routes").update(patch).eq("id", id).select(ROUTE_COLS).single();
     if (up.error) return dbError(up.error.message);
     if (!up.data) return fail("Route not found.", 404);
-  }
-
-  // When a map is linked, fill each location's PDF page from the map's stops by name. Only pages still
-  // unset are filled, so a page the owner typed by hand (e.g. for an image-only map) is never clobbered.
-  if (has("pdf_route_id") && typeof patch.pdf_route_id === "string") {
-    const pdfRoute = (await loadRoutes(db)).find((r) => r.id === patch.pdf_route_id);
-    if (pdfRoute) {
-      const locs = await db.from("snow_dispatch_locations").select("id, name, pdf_page").eq("route_id", id);
-      if (locs.error) return dbError(locs.error.message);
-      const now = new Date().toISOString();
-      for (const l of locs.data ?? []) {
-        if (l.pdf_page !== null && l.pdf_page !== undefined) continue;
-        const page = matchPageFor(String(l.name), pdfRoute.stops);
-        if (page !== null) {
-          const up = await db.from("snow_dispatch_locations").update({ pdf_page: page, updated_at: now }).eq("id", l.id);
-          if (up.error) return dbError(up.error.message);
-        }
-      }
-    }
   }
 
   // assign the whole route to one person (or clear it)
@@ -104,8 +69,10 @@ export async function PUT(request: Request, { params }: Ctx) {
     db.from("snow_dispatch_locations").select(LOC_COLS).eq("route_id", id).order("position", { ascending: true }).order("id", { ascending: true }),
   ]);
   if (routeRes.error) return dbError(routeRes.error.message);
+  const rows = locsRes.data ?? [];
+  const places = await loadPlaces(db, Array.from(new Set(rows.map((r) => Number((r as { place_id: unknown }).place_id)))));
   return NextResponse.json(
-    { route: toRoute(routeRes.data), locations: (locsRes.data ?? []).map((r) => toLocation(r, who.userId)) },
+    { route: toRoute(routeRes.data), locations: rows.map((r) => toLocation(withPlace(r as Record<string, unknown>, places), who.userId)) },
     { headers: noStore },
   );
 }
@@ -127,14 +94,19 @@ async function balanceRoute(db: Db, routeId: number, crew: Crew[]): Promise<stri
   return null;
 }
 
-/** Owner: add locations to a route — from a pasted list (`text`) or a structured array. Fills PDF pages from the linked route when asked. */
+/**
+ * Owner: add spots to a route. Three shapes:
+ *  - { place_id, label? }        → put an EXISTING shared spot on this route (shares its map).
+ *  - { locations: [...] }        → create new shared spots and place them here.
+ *  - { text }                    → same, parsed from a pasted list.
+ */
 export async function POST(request: Request, { params }: Ctx) {
   const who = await requireDispatch(true);
   if (isResponse(who)) return who;
   const id = routeId(params.id);
   if (id === null) return fail("Route not found.", 404);
 
-  let body: { text?: unknown; locations?: unknown; match?: unknown };
+  let body: { text?: unknown; locations?: unknown; place_id?: unknown; label?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -145,13 +117,42 @@ export async function POST(request: Request, { params }: Ctx) {
   const routeRes = await db.from("snow_dispatch_routes").select(ROUTE_COLS).eq("id", id).single();
   if (routeRes.error) return dbError(routeRes.error.message);
   if (!routeRes.data) return fail("Route not found.", 404);
-  const route = toRoute(routeRes.data);
 
-  let incoming: { name: string; pdf_page: number | null; lat?: number | null; lng?: number | null; address?: string | null; notes?: string | null }[] = [];
+  const roomFor = async (n: number): Promise<string | null> => {
+    const existing = await db.from("snow_dispatch_locations").select("id", { count: "exact", head: true }).eq("route_id", id);
+    if ((existing.count ?? 0) + n > MAX_LOCATIONS_PER_ROUTE) return `That would be over ${MAX_LOCATIONS_PER_ROUTE} spots on one route.`;
+    return null;
+  };
+  const nextPos = async (): Promise<number> => {
+    const last = await db.from("snow_dispatch_locations").select("position").eq("route_id", id).order("position", { ascending: false }).limit(1);
+    return (last.data?.[0]?.position ?? -1) + 1;
+  };
+
+  // --- add an existing shared spot to this route (placement only) ---
+  if (body.place_id !== undefined && body.place_id !== null) {
+    const placeId = Number(body.place_id);
+    if (!Number.isFinite(placeId)) return fail("Bad spot.", 400);
+    const place = await db.from("snow_dispatch_places").select("id, name").eq("id", placeId).maybeSingle();
+    if (place.error) return dbError(place.error.message);
+    if (!place.data) return fail("That spot no longer exists.", 404);
+    const dup = await db.from("snow_dispatch_locations").select("id").eq("route_id", id).eq("place_id", placeId).maybeSingle();
+    if (!dup.error && dup.data) return fail("That spot is already on this route.", 400);
+    const over = await roomFor(1);
+    if (over) return fail(over, 400);
+    const label = cleanLocName(body.label);
+    const row = { route_id: id, place_id: placeId, label: label.ok ? label.name : String((place.data as { name: string }).name), position: await nextPos() };
+    const ins = await db.from("snow_dispatch_locations").insert(row).select(LOC_COLS);
+    if (ins.error) return dbError(ins.error.message);
+    const places = await loadPlaces(db, [placeId]);
+    return NextResponse.json({ added: 1, locations: (ins.data ?? []).map((r) => toLocation(withPlace(r as Record<string, unknown>, places), who.userId)) }, { headers: noStore });
+  }
+
+  // --- create new shared spots and place them on this route ---
+  let incoming: { name: string; lat?: number | null; lng?: number | null; address?: string | null; notes?: string | null }[] = [];
   if (typeof body.text === "string") {
     const parsed = parseImportList(body.text);
     if (!parsed.ok) return fail(parsed.error, 400);
-    incoming = parsed.locations;
+    incoming = parsed.locations.map((l) => ({ name: l.name, lat: l.lat, lng: l.lng, address: l.address, notes: l.notes }));
   } else if (Array.isArray(body.locations)) {
     for (const raw of body.locations) {
       if (!raw || typeof raw !== "object") continue;
@@ -160,27 +161,24 @@ export async function POST(request: Request, { params }: Ctx) {
       if (!n.ok) return fail(n.error, 400);
       const pin = cleanPin(o.lat, o.lng);
       if (!pin.ok) return fail(pin.error, 400);
-      incoming.push({ name: n.name, pdf_page: cleanPage(o.pdf_page), lat: pin.lat, lng: pin.lng, address: cleanAddress(o.address), notes: cleanNotes(o.notes) });
+      incoming.push({ name: n.name, lat: pin.lat, lng: pin.lng, address: cleanAddress(o.address), notes: cleanNotes(o.notes) });
     }
   }
-  if (incoming.length === 0) return fail("No locations to add.", 400);
+  if (incoming.length === 0) return fail("No spots to add.", 400);
+  const over = await roomFor(incoming.length);
+  if (over) return fail(over, 400);
 
-  // fill in PDF pages from the linked route's stops where the names match
-  if (body.match && route.pdf_route_id) {
-    const pdfRoute = (await loadRoutes(db)).find((r) => r.id === route.pdf_route_id);
-    if (pdfRoute) incoming = matchPages(incoming, pdfRoute.stops);
+  let pos = await nextPos();
+  const made: Record<string, unknown>[] = [];
+  for (const l of incoming) {
+    const place = await db.from("snow_dispatch_places").insert({ name: l.name, address: l.address ?? null, lat: l.lat ?? null, lng: l.lng ?? null, notes: l.notes ?? null }).select("id").single();
+    if (place.error) return dbError(place.error.message);
+    const ins = await db.from("snow_dispatch_locations").insert({ route_id: id, place_id: Number(place.data.id), label: l.name, position: pos++ }).select(LOC_COLS).single();
+    if (ins.error) return dbError(ins.error.message);
+    made.push(ins.data as Record<string, unknown>);
   }
-
-  const countRes = await db.from("snow_dispatch_locations").select("position").eq("route_id", id).order("position", { ascending: false }).limit(1);
-  if (countRes.error) return dbError(countRes.error.message);
-  const existing = await db.from("snow_dispatch_locations").select("id", { count: "exact", head: true }).eq("route_id", id);
-  if ((existing.count ?? 0) + incoming.length > MAX_LOCATIONS_PER_ROUTE) return fail(`That would be over ${MAX_LOCATIONS_PER_ROUTE} locations on one route.`, 400);
-  let pos = (countRes.data?.[0]?.position ?? -1) + 1;
-
-  const rows = incoming.map((l) => ({ route_id: id, name: l.name, pdf_page: l.pdf_page, lat: l.lat ?? null, lng: l.lng ?? null, address: l.address ?? null, notes: l.notes ?? null, position: pos++ }));
-  const ins = await db.from("snow_dispatch_locations").insert(rows).select(LOC_COLS);
-  if (ins.error) return dbError(ins.error.message);
-  return NextResponse.json({ added: ins.data.length, locations: ins.data.map((r) => toLocation(r, who.userId)) }, { headers: noStore });
+  const places = await loadPlaces(db, Array.from(new Set(made.map((r) => Number(r.place_id)))));
+  return NextResponse.json({ added: made.length, locations: made.map((r) => toLocation(withPlace(r, places), who.userId)) }, { headers: noStore });
 }
 
 /** Owner: delete a route and all its locations. */

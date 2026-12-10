@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
-import { LOC_COLS, dbError, loadRouteNames, loadSnowType, logDispatch, noStore, requireDispatch, toLocation } from "@/lib/snowDispatchServer";
+import { LOC_COLS, dbError, loadPlaces, loadRouteNames, loadSnowType, logDispatch, noStore, requireDispatch, toLocation, withPlace } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,9 @@ export async function POST() {
   const db = getSupabaseAdmin();
   const before = await db.from("snow_dispatch_locations").select(LOC_COLS).neq("status", "todo");
   if (before.error) return dbError(before.error.message);
-  const worked = (before.data ?? []).map((r) => toLocation(r as Record<string, unknown>, who.userId));
+  const beforeRows = before.data ?? [];
+  const places = await loadPlaces(db, Array.from(new Set(beforeRows.map((r) => Number((r as Record<string, unknown>).place_id)))));
+  const worked = beforeRows.map((r) => toLocation(withPlace(r as Record<string, unknown>, places), who.userId));
   if (worked.length > 0) {
     const [routeNames, snowType] = await Promise.all([loadRouteNames(db, Array.from(new Set(worked.map((l) => l.route_id)))), loadSnowType(db)]);
     const saved = await logDispatch(db, worked.map((l) => ({ action: "board_reset" as const, spot: l, routeName: routeNames.get(l.route_id) ?? null })), who, snowType);

@@ -263,7 +263,8 @@ export default function Dispatch({
         <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
       ) : view === "manage" ? (
         <>
-          <p className={s.progSub}>Set up routes and spots — add, edit, pin, photos, plow plans, link a map.</p>
+          <p className={s.progSub}>Set up routes and spots. A spot can live on several routes — they share one map and photos, with a separate status on each.</p>
+          <SpotsCatalog board={board} onReload={load} say={say} />
           <OwnerBoard board={board} here={here} now={now} onReload={load} onPatch={patchLocation} say={say} locById={locById} />
         </>
       ) : (
@@ -1463,6 +1464,140 @@ function AddLocationForm({ route, onReload, say }: { route: DispatchRoute; onRel
 
 // ---------------- owner board ----------------
 
+/** One shared spot and the routes it currently sits on. Derived from the board (every placement carries its place). */
+type Spot = { place_id: number; place_name: string; address: string | null; onRoutes: { route_id: number; loc_id: number; label: string; status: DispatchStatus }[] };
+function spotsFromBoard(board: Board): Spot[] {
+  const byPlace = new Map<number, Spot>();
+  for (const l of board.locations) {
+    let sp = byPlace.get(l.place_id);
+    if (!sp) {
+      sp = { place_id: l.place_id, place_name: l.place_name || l.name, address: l.address, onRoutes: [] };
+      byPlace.set(l.place_id, sp);
+    }
+    sp.onRoutes.push({ route_id: l.route_id, loc_id: l.id, label: l.name, status: l.status });
+  }
+  return Array.from(byPlace.values()).sort((a, b) => a.place_name.localeCompare(b.place_name));
+}
+
+/** The master list of spots: every spot once, the routes it's on, rename / delete / add-to-route. */
+function SpotsCatalog({ board, onReload, say }: { board: Board; onReload: () => Promise<void>; say: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const spots = useMemo(() => spotsFromBoard(board), [board]);
+  const routeName = useMemo(() => new Map(board.routes.map((r) => [r.id, r.name])), [board.routes]);
+  const shared = spots.filter((sp) => sp.onRoutes.length > 1).length;
+  return (
+    <div className={s.catalog} data-testid="dispatch-spots-catalog">
+      <button type="button" className={s.catalogHead} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="dispatch-spots-toggle">
+        <span className={s.locCaret} aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+        All spots ({spots.length}){shared > 0 ? ` · ${shared} shared across routes` : ""}
+      </button>
+      {open && (
+        <div className={s.catalogBody}>
+          <p className={s.progSub}>One row per spot. A spot can sit on several routes — they share one map and photos, but each route tracks its own status. Rename or delete here and it changes everywhere.</p>
+          {spots.map((sp) => (
+            <SpotRow key={sp.place_id} sp={sp} board={board} routeName={routeName} onReload={onReload} say={say} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SpotRow({ sp, board, routeName, onReload, say }: { sp: Spot; board: Board; routeName: Map<number, string>; onReload: () => Promise<void>; say: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [name, setName] = useState(sp.place_name);
+  const onRouteIds = new Set(sp.onRoutes.map((r) => r.route_id));
+  const addable = board.routes.filter((r) => !onRouteIds.has(r.id));
+
+  async function rename() {
+    const next = name.trim();
+    if (!next || next === sp.place_name) {
+      setName(sp.place_name);
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiJson(`/api/snow/dispatch/places/${sp.place_id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: next }) });
+      await onReload();
+      say("Spot renamed.");
+    } catch (e) {
+      say(errMsg(e));
+      setName(sp.place_name);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addTo(routeId: number) {
+    setBusy(true);
+    try {
+      await apiJson(`/api/snow/dispatch/routes/${routeId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ place_id: sp.place_id, label: sp.place_name }) });
+      await onReload();
+      say(`Added to ${routeName.get(routeId) ?? "route"}.`);
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function del() {
+    if (typeof window !== "undefined" && !window.confirm(`Delete “${sp.place_name}” from every route? This also deletes its shared map and photos.`)) return;
+    setBusy(true);
+    try {
+      await apiJson(`/api/snow/dispatch/places/${sp.place_id}`, { method: "DELETE" });
+      await onReload();
+      say("Spot deleted.");
+    } catch (e) {
+      say(errMsg(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={s.spotRow} data-testid="dispatch-spot-row">
+      <input className={s.spotName} value={name} disabled={busy} onChange={(e) => setName(e.target.value)} onBlur={() => void rename()} aria-label="Spot name" data-testid="dispatch-spot-name" />
+      {sp.address && <span className={s.spotAddr}>{sp.address}</span>}
+      <span className={s.spotRoutes}>
+        {sp.onRoutes.map((r) => (
+          <span key={r.loc_id} className={s.spotRouteChip}>
+            {routeName.get(r.route_id) ?? "route"}
+          </span>
+        ))}
+        {sp.onRoutes.length === 0 && <span className={s.spotNoRoute}>not on any route</span>}
+      </span>
+      <span className={s.spotActions}>
+        {addable.length > 0 && (
+          <select
+            className={s.spotAdd}
+            value=""
+            disabled={busy}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (v) void addTo(v);
+              e.target.value = "";
+            }}
+            aria-label={`Add ${sp.place_name} to a route`}
+            data-testid="dispatch-spot-addto"
+          >
+            <option value="">+ Add to route…</option>
+            {addable.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void del()} data-testid="dispatch-spot-del">
+          Delete
+        </button>
+      </span>
+    </div>
+  );
+}
+
 function OwnerBoard({
   board,
   here,
@@ -1599,6 +1734,23 @@ function RouteCard({
     }
   }
 
+  async function addExisting(placeId: number) {
+    setImporting(true);
+    try {
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ place_id: placeId }),
+      });
+      await onReload();
+      say("Spot added to this route.");
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function importList() {
     if (!paste.trim()) return;
     setImporting(true);
@@ -1606,11 +1758,11 @@ function RouteCard({
       const r = await apiJson<{ added: number }>(`/api/snow/dispatch/routes/${route.id}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: paste, match: !!route.pdf_route_id }),
+        body: JSON.stringify({ text: paste }),
       });
       setPaste("");
       await onReload();
-      say(`Added ${r.added} location${r.added === 1 ? "" : "s"}.`);
+      say(`Added ${r.added} spot${r.added === 1 ? "" : "s"}.`);
     } catch (e) {
       say(errMsg(e));
     } finally {
@@ -1695,6 +1847,34 @@ function RouteCard({
           {locs.map((l) => (
             <OwnerLocationRow key={l.id} loc={l} board={board} here={here} now={now} onReload={onReload} onPatch={onPatch} say={say} />
           ))}
+          {(() => {
+            const onHere = new Set(locs.map((l) => l.place_id));
+            const existing = spotsFromBoard(board).filter((sp) => !onHere.has(sp.place_id));
+            return existing.length > 0 ? (
+              <div className={s.actions}>
+                <select
+                  className={s.spotAdd}
+                  value=""
+                  disabled={importing}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (v) void addExisting(v);
+                    e.target.value = "";
+                  }}
+                  aria-label="Add an existing spot to this route"
+                  data-testid="dispatch-route-addexisting"
+                >
+                  <option value="">+ Add an existing spot (shares its map)…</option>
+                  {existing.map((sp) => (
+                    <option key={sp.place_id} value={sp.place_id}>
+                      {sp.place_name}
+                      {sp.onRoutes.length > 0 ? ` — on ${sp.onRoutes.length} route${sp.onRoutes.length === 1 ? "" : "s"}` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null;
+          })()}
           <AddLocationForm route={route} onReload={onReload} say={say} />
 
           <label className={g.lbl} htmlFor={`disp-paste-${route.id}`}>
@@ -1801,10 +1981,32 @@ function OwnerLocationRow({
     }
   }
 
-  async function remove() {
+  // Other routes this same spot (place) is on, and routes it could move/add to.
+  const siblings = board.locations.filter((x) => x.place_id === loc.place_id && x.id !== loc.id);
+  const onRouteIds = new Set(board.locations.filter((x) => x.place_id === loc.place_id).map((x) => x.route_id));
+  const moveTargets = board.routes.filter((r) => !onRouteIds.has(r.id));
+  const routeName = new Map(board.routes.map((r) => [r.id, r.name]));
+
+  async function moveTo(routeId: number) {
     setBusy(true);
     try {
-      await apiJson(`/api/snow/dispatch/locations/${loc.id}`, { method: "DELETE" });
+      await apiJson(`/api/snow/dispatch/locations/${loc.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ route_id: routeId }) });
+      await onReload();
+      say(`Moved to ${routeName.get(routeId) ?? "route"}.`);
+    } catch (e) {
+      say(errMsg(e));
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    // On other routes too → just take it off this one. Last copy → delete the whole spot (map + photos).
+    const lastCopy = siblings.length === 0;
+    if (lastCopy && typeof window !== "undefined" && !window.confirm(`Remove “${loc.name}”? It's only on this route, so this deletes the spot and its shared map and photos.`)) return;
+    setBusy(true);
+    try {
+      if (lastCopy) await apiJson(`/api/snow/dispatch/places/${loc.place_id}`, { method: "DELETE" });
+      else await apiJson(`/api/snow/dispatch/locations/${loc.id}`, { method: "DELETE" });
       await onReload();
     } catch (e) {
       say(errMsg(e));
@@ -1867,6 +2069,11 @@ function OwnerLocationRow({
           📍 {loc.address}
         </a>
       )}
+      {siblings.length > 0 && (
+        <p className={s.alsoOn} data-testid="dispatch-also-on">
+          Shared spot · also on {siblings.map((x) => routeName.get(x.route_id) ?? "route").join(", ")}. The map &amp; photos are the same on each.
+        </p>
+      )}
       {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
       <PhotoThumbs photos={loc.photos} onRemove={(id) => void removePhoto(id)} />
       <div className={s.stormRow} role="group" aria-label={`Storms to plow ${loc.name}`}>
@@ -1915,8 +2122,29 @@ function OwnerLocationRow({
             Reset
           </button>
         )}
+        {moveTargets.length > 0 && (
+          <select
+            className={s.moveSel}
+            value=""
+            disabled={busy}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              if (v) void moveTo(v);
+              e.target.value = "";
+            }}
+            aria-label={`Move ${loc.name} to another route`}
+            data-testid="dispatch-move-loc"
+          >
+            <option value="">Move to…</option>
+            {moveTargets.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        )}
         <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void remove()} data-testid="dispatch-del-loc">
-          Remove
+          {siblings.length > 0 ? "Remove here" : "Remove"}
         </button>
       </div>
       {editing && <EditLocationModal loc={loc} onPatch={onPatch} say={say} onClose={() => setEditing(false)} />}
@@ -2163,12 +2391,12 @@ function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocati
         </div>
 
         <label className={g.lbl} htmlFor={`edit-name-${loc.id}`}>
-          Name
+          Name on this route
         </label>
         <input id={`edit-name-${loc.id}`} type="text" maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />
 
         <label className={g.lbl} htmlFor={`edit-addr-${loc.id}`}>
-          Address
+          Address <span className={s.sharedTag}>shared across routes</span>
         </label>
         <div className={s.addrRow}>
           <input
