@@ -21,7 +21,8 @@ export async function POST() {
   const worked = (before.data ?? []).map((r) => toLocation(r as Record<string, unknown>, who.userId));
   if (worked.length > 0) {
     const [routeNames, snowType] = await Promise.all([loadRouteNames(db, Array.from(new Set(worked.map((l) => l.route_id)))), loadSnowType(db)]);
-    await logDispatch(db, worked.map((l) => ({ action: "board_reset" as const, spot: l, routeName: routeNames.get(l.route_id) ?? null })), who, snowType);
+    const saved = await logDispatch(db, worked.map((l) => ({ action: "board_reset" as const, spot: l, routeName: routeNames.get(l.route_id) ?? null })), who, snowType);
+    if (!saved) return fail("Couldn't save the plow log, so the board wasn't reset. Nothing was cleared; try again.", 500);
   }
 
   const up = await db

@@ -184,16 +184,17 @@ type LoggedSpot = {
 
 /**
  * Add log rows. `spot` holds the start/finish values to record: the new ones after a start or finish, the
- * cleared ones before a reopen or reset. A failed log write never blocks the crew's tap; it is reported as
- * an error in the server logs so a missing table shows up.
+ * cleared ones before a reopen or reset. Returns false when the write failed. A failed log write never blocks
+ * the crew's tap (it is reported in the server logs), but Reset all spots checks it and stops, so a reset
+ * never clears the board without saving who did what.
  */
 export async function logDispatch(
   db: Db,
   entries: { action: LogAction; spot: LoggedSpot; routeName: string | null }[],
   who: { userId: string; name: string },
   snowType: SnowType | null,
-): Promise<void> {
-  if (entries.length === 0) return;
+): Promise<boolean> {
+  if (entries.length === 0) return true;
   const at = new Date().toISOString();
   const rows = entries.map(({ action, spot, routeName }) => ({
     at,
@@ -215,9 +216,14 @@ export async function logDispatch(
   }));
   try {
     const res = await db.from("snow_dispatch_log").insert(rows);
-    if (res.error) console.error(`snow_dispatch_log insert failed: ${res.error.message}`);
+    if (res.error) {
+      console.error(`snow_dispatch_log insert failed: ${res.error.message}`);
+      return false;
+    }
+    return true;
   } catch (e) {
     console.error(`snow_dispatch_log insert failed: ${(e as Error).message}`);
+    return false;
   }
 }
 
