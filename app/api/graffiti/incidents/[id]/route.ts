@@ -57,6 +57,18 @@ export async function PATCH(request: Request, { params }: Ctx) {
     if (!kind) return fail("Say whether the photo is the report, before or after photo.", 400);
   }
 
+  // A tag on a sent invoice is billed work: lock it like DELETE does, so the City's invoice and the tracker
+  // always agree. Only finished tags can be on an invoice, so other tags skip the lookup.
+  if ((current as { status?: string }).status === "removed") {
+    let sent: Awaited<ReturnType<typeof loadInvoices>>[number] | undefined;
+    try {
+      sent = (await loadInvoices(db)).find((i) => i.job_ids.includes(id));
+    } catch (e) {
+      return fail(`Could not check the invoices: ${(e as Error).message}`, 500);
+    }
+    if (sent) return fail(`This tag is on invoice ${sent.invoice_no} (${sent.month}), which was marked as sent, so it can't be changed. Undo that invoice first.`, 409);
+  }
+
   const result = computeUpdate(current, fields, Date.now(), photo !== null);
   if (!result.ok) return fail(result.error, 400);
 

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
 import { StatusAction, applyStatus, cleanAddress, cleanLocName, cleanNotes, cleanPage, cleanPin, cleanSnowTypes } from "@/lib/snowDispatch";
-import { LOC_COLS, dbError, noStore, requireDispatch, toLocation } from "@/lib/snowDispatchServer";
+import { LOC_COLS, dbError, loadRouteNames, loadSnowType, logDispatch, noStore, requireDispatch, toLocation } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +46,12 @@ export async function PUT(request: Request, { params }: Ctx) {
       .select(LOC_COLS)
       .single();
     if (up.error) return dbError(up.error.message);
-    return NextResponse.json({ location: toLocation(up.data, who.userId) }, { headers: noStore });
+    const after = toLocation(up.data, who.userId);
+    // the lasting record: a start or finish logs the new times, a reopen or reset logs the ones it cleared
+    const action = body.action as StatusAction;
+    const [routeNames, snowType] = await Promise.all([loadRouteNames(db, [after.route_id]), loadSnowType(db)]);
+    await logDispatch(db, [{ action, spot: action === "start" || action === "finish" ? after : location, routeName: routeNames.get(after.route_id) ?? null }], who, snowType);
+    return NextResponse.json({ location: after }, { headers: noStore });
   }
 
   // ---- edit: owner only ----

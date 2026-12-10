@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
-import { dbError, noStore, requireDispatch } from "@/lib/snowDispatchServer";
+import { LOC_COLS, dbError, loadRouteNames, loadSnowType, logDispatch, noStore, requireDispatch, toLocation } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 
 /**
  * POST — reset every spot on the board back to "to do", clearing who started/finished it.
- * Owner only. Use this to clear the board between storms in one tap.
+ * Owner only. Use this to clear the board between storms in one tap. Who started and finished each spot is
+ * copied to the plow log first, so the reset never loses the record of the work.
  */
 export async function POST() {
   const who = await requireDispatch();
@@ -15,6 +16,14 @@ export async function POST() {
   if (!who.owner) return fail("Only Isaac can reset the board.", 403);
 
   const db = getSupabaseAdmin();
+  const before = await db.from("snow_dispatch_locations").select(LOC_COLS).neq("status", "todo");
+  if (before.error) return dbError(before.error.message);
+  const worked = (before.data ?? []).map((r) => toLocation(r as Record<string, unknown>, who.userId));
+  if (worked.length > 0) {
+    const [routeNames, snowType] = await Promise.all([loadRouteNames(db, Array.from(new Set(worked.map((l) => l.route_id)))), loadSnowType(db)]);
+    await logDispatch(db, worked.map((l) => ({ action: "board_reset" as const, spot: l, routeName: routeNames.get(l.route_id) ?? null })), who, snowType);
+  }
+
   const up = await db
     .from("snow_dispatch_locations")
     .update({ status: "todo", started_at: null, started_by_name: null, done_at: null, done_by_name: null, updated_at: new Date().toISOString() })
