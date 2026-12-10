@@ -151,7 +151,7 @@ export default function Dispatch({
   }
 
   async function resetAll() {
-    if (typeof window !== "undefined" && !window.confirm("Reset every spot back to “to do”? This clears who started and finished each one — use it to start a fresh storm.")) return;
+    if (typeof window !== "undefined" && !window.confirm("Reset every spot back to “to do” for a fresh storm? Who started and finished each spot is saved in the plow log first.")) return;
     setResetting(true);
     try {
       const { reset } = await apiJson<{ reset: number }>(`/api/snow/dispatch/reset`, { method: "POST" });
@@ -236,6 +236,9 @@ export default function Dispatch({
           <button type="button" className={g.linkbtn} onClick={() => setMasterOpen(true)} data-testid="dispatch-master-open">
             🗺 Master map
           </button>
+          <a className={g.linkbtn} href="/api/snow/dispatch/log?format=csv" download data-testid="dispatch-log-download">
+            📋 Plow log
+          </a>
           <button type="button" className={g.linkbtn} onClick={() => void load()} data-testid="dispatch-refresh">
             Refresh
           </button>

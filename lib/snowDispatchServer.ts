@@ -158,3 +158,75 @@ export function dbError(message: string): NextResponse {
 }
 
 export const noStore = { "Cache-Control": "no-store, must-revalidate" };
+
+// ---------- plow log ----------
+// The board only shows the current storm, and "Reset all spots" wipes who did each spot. Every status change
+// also adds a row to snow_dispatch_log (see supabase/snow_dispatch_log.sql), which is never changed or wiped:
+// that is the record of who plowed what and when.
+
+export type LogAction = "start" | "finish" | "reopen" | "reset" | "board_reset";
+
+export const LOG_COLS =
+  "id, at, action, location_id, location_name, route_id, route_name, address, lat, lng, snow_type, by_name, started_at, started_by_name, done_at, done_by_name";
+
+type LoggedSpot = {
+  id: number;
+  route_id: number;
+  name: string;
+  address?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  started_at?: string | null;
+  started_by_name?: string | null;
+  done_at?: string | null;
+  done_by_name?: string | null;
+};
+
+/**
+ * Add log rows. `spot` holds the start/finish values to record: the new ones after a start or finish, the
+ * cleared ones before a reopen or reset. A failed log write never blocks the crew's tap; it is reported as
+ * an error in the server logs so a missing table shows up.
+ */
+export async function logDispatch(
+  db: Db,
+  entries: { action: LogAction; spot: LoggedSpot; routeName: string | null }[],
+  who: { userId: string; name: string },
+  snowType: SnowType | null,
+): Promise<void> {
+  if (entries.length === 0) return;
+  const at = new Date().toISOString();
+  const rows = entries.map(({ action, spot, routeName }) => ({
+    at,
+    action,
+    location_id: spot.id,
+    location_name: spot.name,
+    route_id: spot.route_id,
+    route_name: routeName,
+    address: spot.address ?? null,
+    lat: spot.lat ?? null,
+    lng: spot.lng ?? null,
+    snow_type: snowType,
+    by_user: who.userId,
+    by_name: who.name,
+    started_at: spot.started_at ?? null,
+    started_by_name: spot.started_by_name ?? null,
+    done_at: spot.done_at ?? null,
+    done_by_name: spot.done_by_name ?? null,
+  }));
+  try {
+    const res = await db.from("snow_dispatch_log").insert(rows);
+    if (res.error) console.error(`snow_dispatch_log insert failed: ${res.error.message}`);
+  } catch (e) {
+    console.error(`snow_dispatch_log insert failed: ${(e as Error).message}`);
+  }
+}
+
+/** Route names by id, for copying onto log rows (null when the lookup fails). */
+export async function loadRouteNames(db: Db, ids: number[]): Promise<Map<number, string>> {
+  const names = new Map<number, string>();
+  if (ids.length === 0) return names;
+  const res = await db.from("snow_dispatch_routes").select("id, name").in("id", ids);
+  if (res.error || !res.data) return names;
+  for (const r of res.data as { id: unknown; name: unknown }[]) names.set(Number(r.id), String(r.name));
+  return names;
+}
