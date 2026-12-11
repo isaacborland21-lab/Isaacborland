@@ -22,6 +22,7 @@ export async function PUT(request: Request, { params }: Ctx) {
     assign?: unknown; // Clerk user id, or null to unassign the whole route
     assign_name?: unknown;
     balance?: unknown; // Crew[] to round-robin the route across
+    assignees?: unknown; // [{ user_id, name }] — the group assigned to the whole route
   };
   try {
     body = await request.json();
