@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { Db, fail, isResponse } from "@/lib/graffitiServer";
 import { Crew, MAX_LOCATIONS_PER_ROUTE, cleanAddress, cleanLocName, cleanNotes, cleanPin, cleanRouteName, parseImportList } from "@/lib/snowDispatch";
-import { LOC_COLS, ROUTE_COLS, dbError, loadPlaces, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
+import { LOC_COLS, ROUTE_COLS, dbError, loadPlaces, loadRouteAssignees, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +22,7 @@ export async function PUT(request: Request, { params }: Ctx) {
     assign?: unknown; // Clerk user id, or null to unassign the whole route
     assign_name?: unknown;
     balance?: unknown; // Crew[] to round-robin the route across
+    assignees?: unknown; // [{ user_id, name }] — the group assigned to the whole route
   };
   try {
     body = await request.json();
@@ -57,11 +58,27 @@ export async function PUT(request: Request, { params }: Ctx) {
     if (up.error) return dbError(up.error.message);
   }
 
-  // round-robin the route across several crew
+  // round-robin the route across several crew (per-spot pins)
   if (has("balance") && Array.isArray(body.balance)) {
     const crew = (body.balance as unknown[]).filter((c): c is Crew => !!c && typeof (c as Crew).id === "string" && typeof (c as Crew).name === "string");
     const err = await balanceRoute(db, id, crew);
     if (err) return dbError(err);
+  }
+
+  // set the route's people (the group assigned to the whole route) — replaces the current set
+  if (has("assignees") && Array.isArray(body.assignees)) {
+    const seen = new Set<string>();
+    const people = (body.assignees as unknown[])
+      .map((a) => (a && typeof a === "object" ? (a as Record<string, unknown>) : null))
+      .filter((a): a is Record<string, unknown> => !!a && typeof a.user_id === "string" && (a.user_id as string).length > 0)
+      .filter((a) => (seen.has(a.user_id as string) ? false : (seen.add(a.user_id as string), true)))
+      .map((a) => ({ route_id: id, user_id: String(a.user_id), name: typeof a.name === "string" ? (a.name as string).slice(0, 120) : null }));
+    const del = await db.from("snow_dispatch_route_assignees").delete().eq("route_id", id);
+    if (del.error) return dbError(del.error.message);
+    if (people.length) {
+      const ins = await db.from("snow_dispatch_route_assignees").insert(people);
+      if (ins.error) return dbError(ins.error.message);
+    }
   }
 
   const [routeRes, locsRes] = await Promise.all([
@@ -71,8 +88,9 @@ export async function PUT(request: Request, { params }: Ctx) {
   if (routeRes.error) return dbError(routeRes.error.message);
   const rows = locsRes.data ?? [];
   const places = await loadPlaces(db, Array.from(new Set(rows.map((r) => Number((r as { place_id: unknown }).place_id)))));
+  const assignees = (await loadRouteAssignees(db, [id])).get(id) ?? [];
   return NextResponse.json(
-    { route: toRoute(routeRes.data), locations: rows.map((r) => toLocation(withPlace(r as Record<string, unknown>, places), who.userId)) },
+    { route: { ...toRoute(routeRes.data), assignees }, locations: rows.map((r) => toLocation(withPlace(r as Record<string, unknown>, places), who.userId)) },
     { headers: noStore },
   );
 }

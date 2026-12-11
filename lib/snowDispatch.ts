@@ -104,12 +104,17 @@ export const MAX_IMPORT_LINES = 500;
 /** One owner-added reference photo on a location. `name` is the object in the snow Storage bucket. */
 export type LocationPhoto = { id: number; name: string; position: number; created_at: string };
 
+/** A person assigned to a whole route. A route can have several; it's a group. */
+export type RouteAssignee = { user_id: string; name: string | null };
+
 export type DispatchRoute = {
   id: number;
   name: string;
   position: number;
   pdf_route_id: string | null;
   created_at: string;
+  /** Everyone assigned to this route (attached by the board loader). */
+  assignees?: RouteAssignee[];
 };
 
 export type DispatchLocation = {
