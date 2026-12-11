@@ -3,7 +3,7 @@ import { currentUser } from "@/lib/currentUser";
 import { NextResponse } from "next/server";
 import { PublicMetadata } from "@/lib/supabaseAdmin";
 import { Db, displayName, fail } from "@/lib/graffitiServer";
-import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, PlanGeojson, SnowType, canManageDispatch, cleanPlanGeojson, cleanSnowType, cleanSnowTypes } from "@/lib/snowDispatch";
+import { Crew, DispatchLocation, DispatchRoute, LocationPhoto, PlanGeojson, RouteAssignee, SnowType, canManageDispatch, cleanPlanGeojson, cleanSnowType, cleanSnowTypes } from "@/lib/snowDispatch";
 import { SNOW_BUCKET, canSetStorm, canUseSnow } from "@/lib/snow";
 
 // Server-only helpers for the Snow dispatch API routes. Never import from a client component.
@@ -266,6 +266,21 @@ export async function logDispatch(
     console.error(`snow_dispatch_log insert failed: ${(e as Error).message}`);
     return false;
   }
+}
+
+/** Everyone assigned to each route, grouped by route id. A route is a group — it can have several people. */
+export async function loadRouteAssignees(db: Db, routeIds: number[]): Promise<Map<number, RouteAssignee[]>> {
+  const byRoute = new Map<number, RouteAssignee[]>();
+  if (routeIds.length === 0) return byRoute;
+  const res = await db.from("snow_dispatch_route_assignees").select("route_id, user_id, name").in("route_id", routeIds).order("name", { ascending: true });
+  if (res.error || !res.data) return byRoute;
+  for (const row of res.data) {
+    const r = row as Record<string, unknown>;
+    const rid = Number(r.route_id);
+    const list = byRoute.get(rid) ?? byRoute.set(rid, []).get(rid)!;
+    list.push({ user_id: String(r.user_id), name: (r.name as string | null) ?? null });
+  }
+  return byRoute;
 }
 
 /** Route names by id, for copying onto log rows (null when the lookup fails). */

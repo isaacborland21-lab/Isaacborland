@@ -19,6 +19,7 @@ import {
   PlanFeature,
   PlanGeojson,
   Progress,
+  RouteAssignee,
   SNOW_TYPES,
   SNOW_TYPE_LABEL,
   STATUS_LABEL,
@@ -93,9 +94,10 @@ export default function Dispatch({
 }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [view, setView] = useState<"assign" | "work" | "manage">("assign");
+  const [view, setView] = useState<"assign" | "work" | "manage" | "status">("assign");
   const [resetting, setResetting] = useState(false);
   const [masterOpen, setMasterOpen] = useState(false);
+  const [crewTab, setCrewTab] = useState<"work" | "status">("work");
   const [toast, setToast] = useState<string | null>(null);
   const loadedOnce = useRef(false);
 
@@ -212,7 +214,15 @@ export default function Dispatch({
             </span>
           )}
         </div>
-        <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />
+        <span className={s.viewToggle} role="group" aria-label="View">
+          <button type="button" className={crewTab === "work" ? s.viewOn : ""} aria-pressed={crewTab === "work"} onClick={() => setCrewTab("work")} data-testid="crew-tab-work">
+            My work
+          </button>
+          <button type="button" className={crewTab === "status" ? s.viewOn : ""} aria-pressed={crewTab === "status"} onClick={() => setCrewTab("status")} data-testid="crew-tab-status">
+            Everyone&rsquo;s status
+          </button>
+        </span>
+        {crewTab === "status" ? <StatusView active={active} /> : <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} />}
       </div>
     );
   }
@@ -231,6 +241,9 @@ export default function Dispatch({
             </button>
             <button type="button" className={view === "manage" ? s.viewOn : ""} aria-pressed={view === "manage"} onClick={() => setView("manage")} data-testid="dispatch-view-manage">
               Manage
+            </button>
+            <button type="button" className={view === "status" ? s.viewOn : ""} aria-pressed={view === "status"} onClick={() => setView("status")} data-testid="dispatch-view-status">
+              Status
             </button>
           </span>
           <button type="button" className={g.linkbtn} onClick={() => setMasterOpen(true)} data-testid="dispatch-master-open">
@@ -259,11 +272,14 @@ export default function Dispatch({
         </button>
       </div>
 
-      {view === "work" ? (
+      {view === "status" ? (
+        <StatusView active={active} />
+      ) : view === "work" ? (
         <CrewList board={board} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="Work the routes" showAssignee emptyNote />
       ) : view === "manage" ? (
         <>
           <p className={s.progSub}>Set up routes and spots. A spot can live on several routes — they share one map and photos, with a separate status on each.</p>
+          <NewSpotForm board={board} onReload={load} say={say} />
           <SpotsCatalog board={board} onReload={load} say={say} />
           <OwnerBoard board={board} here={here} now={now} onReload={load} onPatch={patchLocation} say={say} locById={locById} />
         </>
@@ -286,6 +302,240 @@ export default function Dispatch({
 function fmtTo(here: Here, l: DispatchLocation): string {
   if (!here || l.lat === null || l.lng === null) return "";
   return fmtDistance(metersBetween(here.lat, here.lng, l.lat, l.lng));
+}
+
+// ---------------- status: where everyone is ----------------
+
+type StatusRoute = { id: number; name: string; assignees: RouteAssignee[]; todo: number; in_progress: number; done: number; total: number };
+type StatusResp = { snowType: SnowType; routes: StatusRoute[]; me: string };
+
+function StatusBar({ done, inProgress, total }: { done: number; inProgress: number; total: number }) {
+  const d = total ? (done / total) * 100 : 0;
+  const p = total ? (inProgress / total) * 100 : 0;
+  return (
+    <div className={s.sbar} aria-hidden="true">
+      <span className={s.sbarDone} style={{ width: `${d}%` }} />
+      <span className={s.sbarProg} style={{ width: `${p}%` }} />
+    </div>
+  );
+}
+
+/** The "where is everyone" page: every route (or person) with how far along they are. Any crew can see it. */
+function StatusView({ active }: { active: boolean }) {
+  const [data, setData] = useState<StatusResp | null>(null);
+  const [mode, setMode] = useState<"route" | "person">("route");
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!active) return;
+    let cancel = false;
+    const pull = async () => {
+      try {
+        const d = await apiJson<StatusResp>("/api/snow/dispatch/status");
+        if (!cancel) {
+          setData(d);
+          setErr("");
+        }
+      } catch (e) {
+        if (!cancel) setErr(errMsg(e));
+      }
+    };
+    void pull();
+    const id = setInterval(() => void pull(), 20_000); // keep it live while open
+    return () => {
+      cancel = true;
+      clearInterval(id);
+    };
+  }, [active]);
+
+  if (err) return <p className={s.formErr}>{err}</p>;
+  if (!data) return <p className={s.progSub}>Loading…</p>;
+  return (
+    <div className={s.status}>
+      <span className={s.viewToggle} role="group" aria-label="Group status by">
+        <button type="button" className={mode === "route" ? s.viewOn : ""} aria-pressed={mode === "route"} onClick={() => setMode("route")} data-testid="status-by-route">
+          By route
+        </button>
+        <button type="button" className={mode === "person" ? s.viewOn : ""} aria-pressed={mode === "person"} onClick={() => setMode("person")} data-testid="status-by-person">
+          By person
+        </button>
+      </span>
+      {mode === "route" ? <StatusByRoute routes={data.routes} /> : <StatusByPerson routes={data.routes} />}
+    </div>
+  );
+}
+
+function StatusByRoute({ routes }: { routes: StatusRoute[] }) {
+  return (
+    <div className={s.statusList}>
+      {routes.map((r) => (
+        <div key={r.id} className={s.statusRow} data-testid="status-route">
+          <div className={s.statusHead}>
+            <strong>{r.name}</strong>
+            <span className={s.statusCount}>
+              {r.done}/{r.total} done
+            </span>
+          </div>
+          <StatusBar done={r.done} inProgress={r.in_progress} total={r.total} />
+          <div className={s.statusMeta}>
+            {r.assignees.length ? r.assignees.map((a) => (
+              <span key={a.user_id} className={s.spotRouteChip}>
+                {a.name ?? "crew"}
+              </span>
+            )) : (
+              <span className={s.spotNoRoute}>no one assigned</span>
+            )}
+            <span className={s.statusNums}>
+              {r.in_progress} in progress · {r.todo} left
+            </span>
+          </div>
+        </div>
+      ))}
+      {routes.length === 0 && <p className={s.progSub}>No routes yet.</p>}
+    </div>
+  );
+}
+
+function StatusByPerson({ routes }: { routes: StatusRoute[] }) {
+  const people = new Map<string, { name: string; routes: StatusRoute[] }>();
+  const unassigned: StatusRoute[] = [];
+  for (const r of routes) {
+    if (r.assignees.length === 0) {
+      if (r.total > 0) unassigned.push(r);
+      continue;
+    }
+    for (const a of r.assignees) {
+      const p = people.get(a.user_id) ?? people.set(a.user_id, { name: a.name ?? "crew", routes: [] }).get(a.user_id)!;
+      p.routes.push(r);
+    }
+  }
+  const rows = Array.from(people.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const sum = (rs: StatusRoute[], k: "done" | "in_progress" | "total") => rs.reduce((n, r) => n + r[k], 0);
+  return (
+    <div className={s.statusList}>
+      {rows.map((p, i) => (
+        <div key={i} className={s.statusRow} data-testid="status-person">
+          <div className={s.statusHead}>
+            <strong>{p.name}</strong>
+            <span className={s.statusCount}>
+              {sum(p.routes, "done")}/{sum(p.routes, "total")} done
+            </span>
+          </div>
+          <StatusBar done={sum(p.routes, "done")} inProgress={sum(p.routes, "in_progress")} total={sum(p.routes, "total")} />
+          <div className={s.statusMeta}>
+            {p.routes.map((r) => (
+              <span key={r.id} className={s.spotRouteChip}>
+                {r.name} ({r.done}/{r.total})
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
+      {unassigned.length > 0 && (
+        <div className={s.statusRow}>
+          <div className={s.statusHead}>
+            <strong>Unassigned routes</strong>
+          </div>
+          <div className={s.statusMeta}>
+            {unassigned.map((r) => (
+              <span key={r.id} className={s.spotNoRoute}>
+                {r.name} ({r.done}/{r.total})
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+      {rows.length === 0 && unassigned.length === 0 && <p className={s.progSub}>No one is assigned to a route yet.</p>}
+    </div>
+  );
+}
+
+/** Owner: add one spot and pick which routes it goes on (multi-select). The spot's map is shared across them. */
+function NewSpotForm({ board, onReload, say }: { board: Board; onReload: () => Promise<void>; say: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [address, setAddress] = useState("");
+  const [routeIds, setRouteIds] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const toggle = (id: number) => setRouteIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  async function add() {
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      const r = await apiJson<{ added: number }>("/api/snow/dispatch/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, address, route_ids: routeIds }) });
+      setName("");
+      setAddress("");
+      setRouteIds([]);
+      setOpen(false);
+      await onReload();
+      say(r.added ? `Spot added to ${r.added} route${r.added === 1 ? "" : "s"}.` : "Spot added to your list.");
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className={s.catalog}>
+      <button type="button" className={s.catalogHead} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="dispatch-newspot-toggle">
+        <span className={s.locCaret} aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+        + Add a spot
+      </button>
+      {open && (
+        <div className={s.catalogBody}>
+          <input className={s.spotName} maxLength={160} placeholder="Spot name (e.g. Warbler lot)" value={name} onChange={(e) => setName(e.target.value)} data-testid="dispatch-newspot-name" />
+          <input className={s.spotName} maxLength={200} placeholder="Address (optional)" value={address} onChange={(e) => setAddress(e.target.value)} />
+          <p className={s.progSub}>On which routes? A spot can be on several — they share one map.</p>
+          <div className={s.routePick}>
+            {board.routes.map((r) => (
+              <label key={r.id} className={`${s.routeOpt} ${routeIds.includes(r.id) ? s.routeOptOn : ""}`}>
+                <input type="checkbox" checked={routeIds.includes(r.id)} onChange={() => toggle(r.id)} />
+                {r.name}
+              </label>
+            ))}
+          </div>
+          <button type="button" className={`${g.btn} ${g.block}`} disabled={busy || !name.trim()} onClick={() => void add()} data-testid="dispatch-newspot-add">
+            {busy ? "Adding…" : routeIds.length ? `Add to ${routeIds.length} route${routeIds.length === 1 ? "" : "s"}` : "Add to list"}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Owner: assign a route to a group of people (toggle each crew member on/off). */
+function RouteAssigneePicker({ route, crew, onReload, say }: { route: DispatchRoute; crew: Crew[]; onReload: () => Promise<void>; say: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const current = new Set((route.assignees ?? []).map((a) => a.user_id));
+  async function toggle(c: Crew) {
+    const next = new Set(current);
+    if (next.has(c.id)) next.delete(c.id);
+    else next.add(c.id);
+    const assignees = crew.filter((x) => next.has(x.id)).map((x) => ({ user_id: x.id, name: x.name }));
+    setBusy(true);
+    try {
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assignees }) });
+      await onReload();
+    } catch (e) {
+      say(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (crew.length === 0) return null;
+  return (
+    <div className={s.assignRow}>
+      <span className={g.lbl}>Route crew (everyone assigned to the whole route)</span>
+      <div className={s.crewPick} data-testid="dispatch-route-crew">
+        {crew.map((c) => (
+          <button key={c.id} type="button" className={`${s.crewChip} ${current.has(c.id) ? s.crewChipOn : ""}`} aria-pressed={current.has(c.id)} disabled={busy} onClick={() => void toggle(c)}>
+            {c.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 // ---------------- crew: my snow list ----------------
@@ -1812,9 +2062,11 @@ function RouteCard({
         </p>
       )}
 
+      <RouteAssigneePicker route={route} crew={board.crew} onReload={onReload} say={say} />
+
       <div className={s.assignRow}>
         <label className={g.lbl} htmlFor={`disp-assign-${route.id}`}>
-          Give whole route to
+          Pin whole route to one person
         </label>
         <select
           id={`disp-assign-${route.id}`}

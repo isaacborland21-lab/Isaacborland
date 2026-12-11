@@ -3,7 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
 import { ROUTE_ID_RE } from "@/lib/snow";
 import { cleanRouteName } from "@/lib/snowDispatch";
-import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, loadPlaces, loadPlanTypes, loadPlans, loadSnowType, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
+import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, loadPlaces, loadPlanTypes, loadPlans, loadRouteAssignees, loadSnowType, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -22,13 +22,22 @@ export async function GET() {
   if (routesRes.error) return dbError(routesRes.error.message);
   if (locsRes.error) return dbError(locsRes.error.message);
 
-  const allRoutes = (routesRes.data ?? []).map(toRoute);
+  const baseRoutes = (routesRes.data ?? []).map(toRoute);
   const rows = locsRes.data ?? [];
 
+  // A route is assigned to a group of people; attach each route's people.
+  const assigneesByRoute = await loadRouteAssignees(db, baseRoutes.map((r) => r.id));
+  const allRoutes = baseRoutes.map((r) => ({ ...r, assignees: assigneesByRoute.get(r.id) ?? [] }));
+  const myRoutes = new Set<number>();
+  for (const [rid, people] of assigneesByRoute) if (people.some((p) => p.user_id === who.userId)) myRoutes.add(rid);
+
   const snowType = await loadSnowType(db);
-  // Crew only sees its own spots that are plowed in today's storm; the owner sees everything (and edits it).
+  // Crew see every spot on the routes they're on (plus any spot pinned straight to them), for today's storm.
+  // The owner sees everything.
   const inToday = (r: Record<string, unknown>) => !(Array.isArray(r.inactive_types) ? r.inactive_types : []).includes(snowType);
-  const visible = who.owner ? rows : rows.filter((r) => (r as { assigned_to?: string }).assigned_to === who.userId && inToday(r));
+  const visible = who.owner
+    ? rows
+    : rows.filter((r) => inToday(r) && (myRoutes.has(Number((r as { route_id: unknown }).route_id)) || (r as { assigned_to?: string }).assigned_to === who.userId));
   // Spot name/pin/notes + map + photos are shared per place, so load them by place id and hand each
   // placement its place's data.
   const placeIds = Array.from(new Set(visible.map((r) => Number((r as { place_id: unknown }).place_id))));
@@ -43,7 +52,7 @@ export async function GET() {
     return NextResponse.json({ routes: allRoutes, locations: rows.map(toLoc), crew, owner: true, canManage: true, canSetStorm: who.canSetStorm, snowType }, { headers: noStore });
   }
   const mine = visible.map(toLoc);
-  const routeIds = new Set(mine.map((l) => l.route_id));
+  const routeIds = new Set<number>([...mine.map((l) => l.route_id), ...myRoutes]);
   return NextResponse.json({ routes: allRoutes.filter((r) => routeIds.has(r.id)), locations: mine, crew: [], owner: false, canManage: false, canSetStorm: who.canSetStorm, snowType }, { headers: noStore });
 }
 
