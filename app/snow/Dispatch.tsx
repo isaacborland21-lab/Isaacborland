@@ -540,8 +540,15 @@ function CrewList({
   const mine = board.locations.filter((l) => isActiveForType(l, day));
   const prog = progressOf(mine);
 
-  // crew with nothing assigned: just show the normal route viewer. The owner's work view says so instead.
-  if (mine.length === 0) return emptyNote ? <p className={g.empty}>No spots yet. Add them to a route on the Board.</p> : null;
+  // Nothing assigned (e.g. right after Reset, which unassigns everyone): say so instead of showing a blank page.
+  if (mine.length === 0)
+    return emptyNote ? (
+      <p className={g.empty}>No spots yet. Add them to a route on the Board.</p>
+    ) : (
+      <p className={g.empty} data-testid="crew-nothing-assigned">
+        You&rsquo;re not on a route right now. Once Isaac assigns you, your route and its maps show up here on their own within about 15 seconds.
+      </p>
+    );
 
   // group by route, each route's spots sorted (in progress, then to do, then done)
   const groups = sortByPosition(board.routes.filter((r) => mine.some((l) => l.route_id === r.id))).map((r) => ({
