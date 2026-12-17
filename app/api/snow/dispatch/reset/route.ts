@@ -6,9 +6,10 @@ import { LOC_COLS, dbError, loadPlaces, loadRouteNames, loadSnowType, logDispatc
 export const dynamic = "force-dynamic";
 
 /**
- * POST — reset every spot on the board back to "to do", clearing who started/finished it.
- * Owner only. Use this to clear the board between storms in one tap. Who started and finished each spot is
- * copied to the plow log first, so the reset never loses the record of the work.
+ * POST — reset every spot on the board back to "to do", clearing who started/finished it, and unassign
+ * everyone: both per-spot assignments and whole-route assignees are cleared so a fresh storm starts with
+ * nobody assigned. Owner only. Who started and finished each spot is copied to the plow log first, so the
+ * reset never loses the record of the work.
  */
 export async function POST() {
   const who = await requireDispatch();
@@ -27,12 +28,25 @@ export async function POST() {
     if (!saved) return fail("Couldn't save the plow log, so the board wasn't reset. Nothing was cleared; try again.", 500);
   }
 
+  const now = new Date().toISOString();
   const up = await db
     .from("snow_dispatch_locations")
-    .update({ status: "todo", started_at: null, started_by_name: null, done_at: null, done_by_name: null, updated_at: new Date().toISOString() })
+    .update({ status: "todo", started_at: null, started_by_name: null, done_at: null, done_by_name: null, updated_at: now })
     .neq("status", "todo")
     .select("id");
   if (up.error) return dbError(up.error.message);
 
-  return NextResponse.json({ reset: up.data?.length ?? 0 }, { headers: noStore });
+  // Also clear every assignment so the next storm starts fresh: per-spot assignments...
+  const unassignSpots = await db
+    .from("snow_dispatch_locations")
+    .update({ assigned_to: null, assigned_name: null, updated_at: now })
+    .not("assigned_to", "is", null)
+    .select("id");
+  if (unassignSpots.error) return dbError(unassignSpots.error.message);
+
+  // ...and the whole-route assignees (route groups).
+  const clearRoutes = await db.from("snow_dispatch_route_assignees").delete().not("route_id", "is", null);
+  if (clearRoutes.error) return dbError(clearRoutes.error.message);
+
+  return NextResponse.json({ reset: up.data?.length ?? 0, unassigned: unassignSpots.data?.length ?? 0 }, { headers: noStore });
 }
