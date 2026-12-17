@@ -42,9 +42,10 @@ export function withPlace(row: Record<string, unknown>, places: Map<number, Plac
   return { ...row, place: places.get(Number(row.place_id)) ?? null };
 }
 
-export type DispatchWho = { userId: string; owner: boolean; name: string; canSetStorm: boolean };
+/** `owner` is Isaac himself; `manage` is the owner or anyone with the "assign & manage snow" switch. */
+export type DispatchWho = { userId: string; owner: boolean; manage: boolean; name: string; canSetStorm: boolean };
 
-/** Signed in AND allowed on the Snow tab. With `manage`, only the owner passes (routes, import, assigning). */
+/** Signed in AND allowed on the Snow tab. With `manage`, only the owner or a snow manager passes (routes, spots, assigning). */
 export async function requireDispatch(manage = false): Promise<DispatchWho | NextResponse> {
   // From the session token (see lib/currentUser.ts), not a Clerk lookup per request: the board polls every 15s
   // on every open phone, so a lookup each time would run into Clerk's rate limit on a busy snow day.
@@ -52,9 +53,9 @@ export async function requireDispatch(manage = false): Promise<DispatchWho | Nex
   if (!me) return fail("Not signed in.", 401);
   const meta = me.meta;
   if (manage ? !canManageDispatch(meta) : !canUseSnow(meta)) {
-    return fail(manage ? "Only Isaac can change the dispatch board." : "Not permitted to see the snow list.", 403);
+    return fail(manage ? "Only Isaac or a snow manager can change the dispatch board." : "Not permitted to see the snow list.", 403);
   }
-  return { userId: me.userId, owner: meta.owner === true, name: me.name, canSetStorm: canSetStorm(meta) };
+  return { userId: me.userId, owner: meta.owner === true, manage: canManageDispatch(meta), name: me.name, canSetStorm: canSetStorm(meta) };
 }
 
 // The crew list only changes when someone's switches change in Admin, so one lookup a minute (per server

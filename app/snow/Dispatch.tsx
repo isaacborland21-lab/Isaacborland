@@ -143,7 +143,8 @@ export default function Dispatch({
     };
   }, [active, load]);
 
-  // the owner can collapse the board; crew always see their list
+  // the owner (or a snow manager, given the switch in Admin) gets the full board; crew always see their list.
+  // The server sends `owner: true` for both.
   const owner = board?.owner ?? isOwner;
   const locById = useMemo(() => new Map((board?.locations ?? []).map((l) => [l.id, l])), [board]);
   const now = useNow(active);
@@ -172,7 +173,7 @@ export default function Dispatch({
   if (err) {
     // Don't put an error in front of the crew (e.g. before the owner runs the migration) — they still have
     // the normal route viewer below. Only the owner, who can fix it, sees the message.
-    if (!isOwner) return null;
+    if (!owner) return null;
     return (
       <div className={`${s.status} ${s.err}`} data-testid="dispatch-error">
         {err}{" "}

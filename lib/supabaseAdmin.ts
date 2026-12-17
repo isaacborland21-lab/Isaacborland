@@ -26,8 +26,11 @@ export function isValidTab(tab: string): tab is ValidTab {
 // lawn / other-jobs tab open that tab's monthly invoice (view, download, mark as invoiced) and see its prices.
 // Rates and the template stay owner-only.
 // "snowStorm" lets someone who already has the snow tab set the day's storm type (light / heavy / 4"+)
-// from their own account. Everything else on the board (routes, assigning, setup) stays owner-only.
-export const EXTRA_PERMISSIONS = ["invoice", "snowStorm"] as const;
+// from their own account.
+// "snowManage" lets someone who already has the snow tab run the dispatch board like the owner: see every
+// route and spot, assign crew (Assign tab), add/edit/remove spots and routes and their plow plans (Manage
+// tab), see the plow log, and reset the board. Only the owner can hand it out (Admin tab is owner-only).
+export const EXTRA_PERMISSIONS = ["invoice", "snowStorm", "snowManage"] as const;
 export type ExtraPermission = (typeof EXTRA_PERMISSIONS)[number];
 export function isValidPermission(p: string): p is ValidTab | ExtraPermission {
   return isValidTab(p) || (EXTRA_PERMISSIONS as readonly string[]).includes(p);
