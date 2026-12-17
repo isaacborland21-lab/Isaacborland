@@ -11,8 +11,8 @@ const locId = (s: string) => (/^\d+$/.test(s) ? Number(s) : null);
 const STATUS_ACTIONS = new Set(["start", "finish", "reopen", "reset"]);
 
 /**
- * PUT with `action` (start / finish / reopen / reset): move the spot's status. The owner, or the crew member
- * it's assigned to, may do this. PUT without `action`: the owner edits the spot (name, pin, page, notes,
+ * PUT with `action` (start / finish / reopen / reset): move the spot's status. The owner, the crew member
+ * it's assigned to, or anyone assigned to its route may do this. PUT without `action`: the owner edits the spot (name, pin, page, notes,
  * who it's assigned to, which route it's in, order).
  */
 export async function PUT(request: Request, { params }: Ctx) {
@@ -37,7 +37,18 @@ export async function PUT(request: Request, { params }: Ctx) {
 
   // ---- status change: owner or the assignee ----
   if (typeof body.action === "string" && STATUS_ACTIONS.has(body.action)) {
-    if (!who.owner && location.assigned_to !== who.userId) return fail("That spot isn't assigned to you.", 403);
+    if (!who.owner && location.assigned_to !== who.userId) {
+      // Crew put on the whole route (Assign tab) see every spot on it in their Work view, so they may work any
+      // of them, not only the spots pinned to them by name. Same rule as the list in GET /api/snow/dispatch.
+      const onRoute = await db
+        .from("snow_dispatch_route_assignees")
+        .select("user_id")
+        .eq("route_id", location.route_id)
+        .eq("user_id", who.userId)
+        .limit(1);
+      if (onRoute.error) return dbError(onRoute.error.message);
+      if (!onRoute.data || onRoute.data.length === 0) return fail("That spot isn't on your route.", 403);
+    }
     const res = applyStatus(location, body.action as StatusAction, who.name, new Date().toISOString());
     if (!res.ok) return fail(res.error, 400);
     const up = await db
