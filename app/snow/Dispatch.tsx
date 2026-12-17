@@ -21,7 +21,6 @@ import {
   Progress,
   RouteAssignee,
   SNOW_TYPES,
-  SNOW_TYPE_LABEL,
   STATUS_LABEL,
   SnowType,
   fmtDuration,
@@ -167,16 +166,6 @@ export default function Dispatch({
     }
   }
 
-  async function setDay(t: SnowType) {
-    try {
-      await apiJson(`/api/snow/dispatch/conditions`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ snow_type: t }) });
-      say(`Today's snow set to ${SNOW_TYPE_LABEL[t].toLowerCase()}. Crews now see the ${SNOW_TYPE_LABEL[t].toLowerCase()} plow plans.`);
-      await load(); // refetch so each spot shows the plan for the new snow type
-    } catch (e) {
-      say(errMsg(e));
-    }
-  }
-
   if (err) {
     // Don't put an error in front of the crew (e.g. before the owner runs the migration) — they still have
     // the normal route viewer below. Only the owner, who can fix it, sees the message.
@@ -193,28 +182,10 @@ export default function Dispatch({
   if (!board) return isOwner ? <p className={g.empty}>Loading the snow list…</p> : null;
 
   if (!owner) {
-    // Crew always see which storm type is in effect (so they know which plow plan applies). If the owner
-    // gave this person the "set storm type" switch, they get the picker too; otherwise it's read-only.
-    // Either way they don't get the reset or setup controls — those stay with the owner.
-    const storm = board.snowType ?? "light";
+    // Storm-size selection (light / heavy / 4"+) is parked for now — the UI is removed but the backend
+    // (snow_dispatch_settings, per-spot inactive_types, per-size plow maps) is untouched so it can come back.
     return (
       <div className={s.section} data-testid="dispatch-board">
-        <div className={s.dayRow}>
-          <span className={s.dayLabel}>Today&rsquo;s snow</span>
-          {board.canSetStorm ? (
-            <span className={s.viewToggle} role="group" aria-label="Today's snow type">
-              {SNOW_TYPES.map((t) => (
-                <button key={t} type="button" className={storm === t ? s.viewOn : ""} aria-pressed={storm === t} onClick={() => void setDay(t)} data-testid={`crew-day-${t}`}>
-                  {SNOW_TYPE_LABEL[t]}
-                </button>
-              ))}
-            </span>
-          ) : (
-            <span className={s.dayStatic} data-testid="crew-storm-type">
-              {SNOW_TYPE_LABEL[storm]}
-            </span>
-          )}
-        </div>
         <span className={s.viewToggle} role="group" aria-label="View">
           <button type="button" className={crewTab === "work" ? s.viewOn : ""} aria-pressed={crewTab === "work"} onClick={() => setCrewTab("work")} data-testid="crew-tab-work">
             My work
@@ -260,14 +231,6 @@ export default function Dispatch({
       </div>
 
       <div className={s.dayRow}>
-        <span className={s.dayLabel}>Today&rsquo;s snow</span>
-        <span className={s.viewToggle} role="group" aria-label="Today's snow type">
-          {SNOW_TYPES.map((t) => (
-            <button key={t} type="button" className={(board.snowType ?? "light") === t ? s.viewOn : ""} aria-pressed={(board.snowType ?? "light") === t} onClick={() => void setDay(t)} data-testid={`dispatch-day-${t}`}>
-              {SNOW_TYPE_LABEL[t]}
-            </button>
-          ))}
-        </span>
         <button type="button" className={`${g.btn} ${g.sec} ${s.resetAllBtn}`} disabled={resetting} onClick={() => void resetAll()} data-testid="dispatch-reset-all">
           {resetting ? "Resetting…" : "↺ Reset all spots"}
         </button>
@@ -584,7 +547,6 @@ function CrewList({
       <div className={s.sectionHead}>
         <h3>{heading}</h3>
         <span className={s.headActions}>
-          {board.snowType && <span className={s.dayBadge} data-testid="dispatch-day-badge">❄️ {SNOW_TYPE_LABEL[board.snowType]} snow</span>}
           <button type="button" className={g.linkbtn} onClick={onRefresh} data-testid="dispatch-refresh">
             Refresh
           </button>
@@ -1048,8 +1010,9 @@ function PlowPlanModal({
   onSaved: (type: SnowType, geojson: PlanGeojson) => void;
   onDeleted?: (type: SnowType) => void;
 }) {
-  const [type, setType] = useState<SnowType>(dayType);
-  const [applyTo, setApplyTo] = useState<SnowType[]>([dayType]);
+  // Storm sizes are parked: the editor now works one map that covers every storm. `type` stays fixed to
+  // the day's type (always "light" while the picker is gone); saving writes the map to all sizes.
+  const [type] = useState<SnowType>(dayType);
   const [confirmDel, setConfirmDel] = useState(false);
   const [color, setColor] = useState<string>(PLOW_COLORS[0]);
   const [width, setWidth] = useState<number>(DEFAULT_PLOW_WIDTH);
@@ -1363,19 +1326,6 @@ function PlowPlanModal({
     };
   }, [onClose]);
 
-  function switchType(t: SnowType) {
-    if (t === type) return;
-    if (canEdit && dirty) {
-      say("Save or discard your drawing first.");
-      return;
-    }
-    setTool(null);
-    setConfirmDel(false);
-    setType(t);
-    setApplyTo([t]);
-    void loadType(t);
-  }
-
   async function deleteMap() {
     if (!confirmDel) {
       setConfirmDel(true);
@@ -1384,12 +1334,15 @@ function PlowPlanModal({
     }
     setSaving(true);
     try {
-      await apiJson(`/api/snow/dispatch/locations/${loc.id}/plan?type=${type}`, { method: "DELETE" });
+      // One map covers every storm now, so clear the map for all sizes.
+      for (const t of SNOW_TYPES) {
+        await apiJson(`/api/snow/dispatch/locations/${loc.id}/plan?type=${t}`, { method: "DELETE" });
+        onDeleted?.(t);
+      }
       clearLayers();
       setDirty(false);
       setConfirmDel(false);
-      onDeleted?.(type);
-      say(`${SNOW_TYPE_LABEL[type]} map deleted.`);
+      say("Plow map deleted.");
     } catch (e) {
       say(errMsg(e));
     } finally {
@@ -1415,7 +1368,8 @@ function PlowPlanModal({
     setSaving(true);
     try {
       const geojson: PlanGeojson = { type: "FeatureCollection", features: featsRef.current.map((f) => f.feature) };
-      const types = applyTo.includes(type) ? applyTo : [type, ...applyTo];
+      // Storm sizes parked: save the single map for every size so it shows whatever storm is in effect.
+      const types = SNOW_TYPES;
       await apiJson(`/api/snow/dispatch/locations/${loc.id}/plan`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -1423,8 +1377,7 @@ function PlowPlanModal({
       });
       setDirty(false);
       for (const t of types) onSaved(t, geojson);
-      const names = types.map((t) => SNOW_TYPE_LABEL[t].toLowerCase()).join(", ");
-      say(`Plow plan saved for ${names} snow.`);
+      say("Plow plan saved.");
     } catch (e) {
       say(errMsg(e));
     } finally {
@@ -1442,18 +1395,8 @@ function PlowPlanModal({
           </button>
         </div>
 
-        <div className={s.planTabs} role="group" aria-label="Snow type">
-          {SNOW_TYPES.map((t) => (
-            <button key={t} type="button" className={t === type ? s.viewOn : ""} aria-pressed={t === type} onClick={() => switchType(t)} data-testid={`dispatch-plan-type-${t}`}>
-              {SNOW_TYPE_LABEL[t]}
-              {(loc.plan_types ?? []).includes(t) ? " ●" : ""}
-            </button>
-          ))}
-        </div>
         <p className={s.pinLine} data-testid="dispatch-plan-saved">
-          {(loc.plan_types ?? []).length
-            ? `Maps saved: ${SNOW_TYPES.filter((t) => (loc.plan_types ?? []).includes(t)).map((t) => SNOW_TYPE_LABEL[t]).join(", ")}. A dot marks each; tap a tab to see it.`
-            : "No maps saved for this spot yet."}
+          {(loc.plan_types ?? []).length ? "Map saved for this spot." : "No map saved for this spot yet."}
         </p>
 
         {status === "error" ? (
@@ -1531,39 +1474,18 @@ function PlowPlanModal({
             )}
             {canEdit && (
               <div className={s.saveBar}>
-                <span className={s.applyLabel}>Save for:</span>
-                <span className={s.applyChips} role="group" aria-label="Storm sizes this map covers">
-                  {SNOW_TYPES.map((t) => {
-                    const on = applyTo.includes(t) || t === type;
-                    return (
-                      <button
-                        key={t}
-                        type="button"
-                        className={`${s.stormChip} ${on ? s.stormOn : ""}`}
-                        aria-pressed={on}
-                        disabled={t === type}
-                        title={t === type ? "The storm you're editing is always included" : ""}
-                        onClick={() => setApplyTo((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))}
-                        data-testid={`dispatch-plan-apply-${t}`}
-                      >
-                        {on ? "✓ " : ""}
-                        {SNOW_TYPE_LABEL[t]}
-                      </button>
-                    );
-                  })}
-                </span>
                 <button type="button" className={g.btn} disabled={saving || !dirty} onClick={() => void save()} data-testid="dispatch-plan-save">
                   {saving ? "Saving…" : dirty ? "Save plan" : "Saved"}
                 </button>
               </div>
             )}
-            {canEdit && (loc.plan_types ?? []).includes(type) && (
+            {canEdit && (loc.plan_types ?? []).length > 0 && (
               <button type="button" className={`${g.linkbtn} ${s.deleteMapBtn}`} disabled={saving} onClick={() => void deleteMap()} data-testid="dispatch-plan-delete">
-                {confirmDel ? `Tap again to delete the ${SNOW_TYPE_LABEL[type]} map` : `Delete the ${SNOW_TYPE_LABEL[type]} map`}
+                {confirmDel ? "Tap again to delete this map" : "Delete this map"}
               </button>
             )}
-            {!canEdit && count === 0 && status === "ready" && <p className={s.pinLine}>No plow plan drawn for {SNOW_TYPE_LABEL[type].toLowerCase()} snow yet.</p>}
-            {canEdit && <p className={s.pinLine}>Draw where to plow, then pick which storm sizes this map covers under “Save for”. Switch the tabs above to give a storm its own different map.</p>}
+            {!canEdit && count === 0 && status === "ready" && <p className={s.pinLine}>No plow plan drawn for this spot yet.</p>}
+            {canEdit && <p className={s.pinLine}>Draw where to plow, then Save. One map covers every spot on this plan.</p>}
           </>
         )}
       </div>
@@ -2184,23 +2106,6 @@ function OwnerLocationRow({
     onPatch({ ...loc, plan_types: types, plan: t === dayType ? null : loc.plan });
   }
 
-  async function toggleStorm(t: SnowType) {
-    const next = isActiveForType(loc, t) ? [...(loc.inactive_types ?? []), t] : (loc.inactive_types ?? []).filter((x) => x !== t);
-    setBusy(true);
-    try {
-      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inactive_types: next }),
-      });
-      onPatch({ ...location, photos: loc.photos, plan: loc.plan, plan_types: loc.plan_types });
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function assign(crewId: string) {
     setBusy(true);
     try {
@@ -2329,26 +2234,6 @@ function OwnerLocationRow({
       )}
       {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
       <PhotoThumbs photos={loc.photos} onRemove={(id) => void removePhoto(id)} />
-      <div className={s.stormRow} role="group" aria-label={`Storms to plow ${loc.name}`}>
-        <span className={s.stormLabel}>Plow in:</span>
-        {SNOW_TYPES.map((t) => {
-          const on = isActiveForType(loc, t);
-          return (
-            <button
-              key={t}
-              type="button"
-              className={`${s.stormChip} ${on ? s.stormOn : ""}`}
-              disabled={busy}
-              aria-pressed={on}
-              onClick={() => void toggleStorm(t)}
-              data-testid={`dispatch-storm-${t}`}
-            >
-              {on ? "✓ " : ""}
-              {SNOW_TYPE_LABEL[t]}
-            </button>
-          );
-        })}
-      </div>
       <div className={s.ownerLocBtns}>
         <select aria-label={`Assign ${loc.name}`} disabled={busy} value={loc.assigned_to ?? ""} onChange={(e) => void assign(e.target.value)} data-testid="dispatch-assign-one">
           <option value="">Unassigned</option>
@@ -2421,7 +2306,6 @@ function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; on
 
   const located = board.locations.filter((l) => l.lat !== null && l.lng !== null);
   const withPlans = located.filter((l) => (l.plan?.features?.length ?? 0) > 0).length;
-  const stormLabel = SNOW_TYPE_LABEL[board.snowType ?? "light"];
 
   useEffect(() => {
     const locs = dataRef.current.locs.filter((l) => l.lat !== null && l.lng !== null);
@@ -2504,7 +2388,7 @@ function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; on
           </button>
         </div>
         <p className={s.pinLine} data-testid="dispatch-master-legend">
-          Every spot&rsquo;s {stormLabel.toLowerCase()} plow plan on one map. {located.length} spot{located.length === 1 ? "" : "s"} pinned · {withPlans} with a plan drawn. Pins: amber = to&nbsp;do, blue = in&nbsp;progress, green = done.
+          Every spot&rsquo;s plow plan on one map. {located.length} spot{located.length === 1 ? "" : "s"} pinned · {withPlans} with a plan drawn. Pins: amber = to&nbsp;do, blue = in&nbsp;progress, green = done.
         </p>
         {state === "empty" ? (
           <p className={s.pinLine}>No spots have a map pin yet. Add an address on a spot (Edit → Find on map) so it shows here.</p>
