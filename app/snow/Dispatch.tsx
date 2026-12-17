@@ -373,7 +373,7 @@ type PersonAgg = {
   name: string;
   current: { id: number; name: string; route: string; ms: number | null }[];
   done: { id: number; name: string; route: string; ms: number | null }[];
-  todo: number;
+  todo: { id: number; name: string; route: string }[];
 };
 
 function durMs(a: string | null, b: number | string | null): number | null {
@@ -392,8 +392,8 @@ function durMs(a: string | null, b: number | string | null): number | null {
 function StatusByPerson({ locations }: { locations: StatusLoc[] }) {
   const now = useNow(true);
   const people = new Map<string, PersonAgg>();
-  const get = (name: string) => people.get(name) ?? people.set(name, { name, current: [], done: [], todo: 0 }).get(name)!;
-  const unassigned: PersonAgg = { name: "Unassigned", current: [], done: [], todo: 0 };
+  const get = (name: string) => people.get(name) ?? people.set(name, { name, current: [], done: [], todo: [] }).get(name)!;
+  const unassigned: PersonAgg = { name: "Unassigned", current: [], done: [], todo: [] };
 
   for (const l of locations) {
     if (l.status === "done") {
@@ -404,15 +404,14 @@ function StatusByPerson({ locations }: { locations: StatusLoc[] }) {
       (who ? get(who) : unassigned).current.push({ id: l.id, name: l.name, route: l.route_name, ms: durMs(l.started_at, now) });
     } else {
       const who = l.assigned_name;
-      if (who) get(who).todo += 1;
-      else unassigned.todo += 1;
+      (who ? get(who) : unassigned).todo.push({ id: l.id, name: l.name, route: l.route_name });
     }
   }
 
   const totalDone = (p: PersonAgg) => p.done.reduce((n, d) => n + (d.ms ?? 0), 0);
   // People actively on a spot first, then those with finished work, then by name.
   const rows = Array.from(people.values()).sort((a, b) => (b.current.length ? 1 : 0) - (a.current.length ? 1 : 0) || b.done.length - a.done.length || a.name.localeCompare(b.name));
-  const hasUnassigned = unassigned.current.length > 0 || unassigned.done.length > 0 || unassigned.todo > 0;
+  const hasUnassigned = unassigned.current.length > 0 || unassigned.done.length > 0 || unassigned.todo.length > 0;
 
   if (rows.length === 0 && !hasUnassigned) return <p className={s.progSub}>No one is working a route yet.</p>;
 
@@ -447,7 +446,19 @@ function StatusByPerson({ locations }: { locations: StatusLoc[] }) {
           ))}
         </ul>
       )}
-      {p.todo > 0 && <div className={s.statusTodoNote}>{p.todo} assigned, not started</div>}
+      {p.todo.length > 0 && (
+        <>
+          <div className={s.statusTodoCap}>Still to do</div>
+          <ul className={s.statusTodoList}>
+            {p.todo.map((t) => (
+              <li key={t.id} className={s.statusTodoItem}>
+                <span className={s.statusTodoSpot}>{t.name}</span>
+                <span className={s.statusHistRoute}>{t.route}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 

@@ -585,3 +585,11 @@
 .assignRouteRow { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid color-mix(in srgb, var(--surface-border) 55%, transparent); flex-wrap: wrap; }
 .assignRouteRow:first-of-type { border-top: 0; }
 .assignRouteName { font-weight: 600; min-width: 120px; }
+
+/* Status — per-person "still to do" list */
+.statusTodoCap { margin-top: 10px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); font-weight: 700; }
+.statusTodoList { list-style: none; margin: 5px 0 0; padding: 0; display: flex; flex-direction: column; }
+.statusTodoItem { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid color-mix(in srgb, var(--surface-border) 55%, transparent); font-size: 13.5px; }
+.statusTodoItem:first-child { border-top: 0; }
+.statusTodoItem::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #e3a73a; flex: 0 0 auto; }
+.statusTodoSpot { font-weight: 500; }
