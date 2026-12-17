@@ -12,7 +12,7 @@ import SidewalksTab from "./sidewalks/SidewalksTab";
 import PokerTab, { PokerContent, normalizePoker } from "./poker/PokerTab";
 import { normalizeProjects, Project } from "@/lib/projects";
 import { readUrl, writeUrl } from "@/lib/urlState";
-import { ROLES, ROLE_LABEL, Role, applyRole, isRole, roleOf } from "@/lib/roles";
+import { APPROVE_ROLES, ROLES, ROLE_LABEL, Role, applyRole, isRole, isWaitingForAccess, roleOf } from "@/lib/roles";
 import AliveBackground from "./AliveBackground";
 import { DEFAULT_PLAN } from "./foodDefaults";
 
@@ -137,6 +137,7 @@ type AdminUser = {
   id: string;
   email: string;
   firstName: string | null;
+  createdAt?: number;
   owner: boolean;
   tabAdmin: Partial<Record<EditableTab | "invoice" | "snowStorm", boolean>>;
 };
@@ -155,11 +156,8 @@ type PreviewTarget = {
 // Mirrors DEFAULT_TAB_ADMIN in lib/supabaseAdmin.ts (what a brand-new
 // sign-up actually gets via the Clerk webhook). Kept as a separate literal
 // because that file is server-only and must never reach the client bundle.
-// If you change one, change the other.
-const DEFAULT_NEW_USER_TAB_ADMIN: Partial<Record<EditableTab, boolean>> = {
-  about: true,
-  contact: true,
-};
+// If you change one, change the other. A new sign-up starts with no access until the owner approves it.
+const DEFAULT_NEW_USER_TAB_ADMIN: Partial<Record<EditableTab, boolean>> = {};
 
 const emptyFood: FoodContent = { recipes: [], todos: [] };
 
@@ -482,6 +480,30 @@ function AdminTab({
     }
   }
 
+  async function removeAll(u: AdminUser) {
+    const name = u.firstName || u.email;
+    if (!window.confirm(`Remove all access for ${name}? They can still sign in, but they won't see any tabs until you give them a role again.`)) return;
+    const key = `${u.id}:role`;
+    setPending(key);
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/role", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetUserId: u.id, clearAll: true }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.error || "Failed to remove access.");
+      }
+      setUsers((prev) => (prev ? prev.map((x) => (x.id === u.id ? { ...x, tabAdmin: {} } : x)) : prev));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPending(null);
+    }
+  }
+
   // Presets cover cases with no real user to point at yet: what a brand-new
   // sign-up gets automatically, and the floor for someone granted nothing.
   const presets: PreviewTarget[] = [
@@ -567,8 +589,48 @@ function AdminTab({
         )}
       </div>
 
+      {(() => {
+        const waiting = users.filter((u) => !u.owner && isWaitingForAccess(u.tabAdmin));
+        if (waiting.length === 0) return null;
+        return (
+          <div style={{ borderTop: "1px solid var(--surface-border)", paddingTop: 16, marginBottom: 20 }}>
+            <p style={{ fontFamily: mono, fontSize: 11, color: "var(--accent)", textTransform: "uppercase", letterSpacing: "0.06em", margin: "0 0 6px 0" }}>
+              New sign-ups waiting ({waiting.length})
+            </p>
+            <p style={{ fontFamily: sans, fontSize: 12, color: "var(--text-dim)", margin: "0 0 12px 0", maxWidth: 480 }}>
+              These accounts can sign in but see nothing yet. Tap a role to let one in. Leave anyone you don&apos;t recognize alone.
+            </p>
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {waiting.map((u) => (
+                <div key={u.id} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 4 }}>
+                    <span style={{ fontFamily: sans, fontSize: 14 }}>{u.firstName || u.email}</span>
+                    <span style={{ fontFamily: mono, fontSize: 11, color: "var(--text-dim)" }}>
+                      {u.email}
+                      {u.createdAt ? ` · joined ${new Date(u.createdAt).toLocaleDateString()}` : ""}
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    {APPROVE_ROLES.map((r) => (
+                      <button
+                        key={r}
+                        onClick={() => setRole(u.id, r)}
+                        disabled={pending === `${u.id}:role`}
+                        style={{ ...cancelButtonStyle, color: "var(--accent)" }}
+                      >
+                        {ROLE_LABEL[r].replace(/ \(.*\)$/, "")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       <p style={{ fontFamily: sans, fontSize: 13, color: "var(--text-dim)", margin: "0 0 16px 0", borderTop: "1px solid var(--surface-border)", paddingTop: 16 }}>
-        Pick a role to set a person&apos;s job access in one step, or tick individual tabs to fine-tune. A role only changes Graffiti, Work orders, Lawn care, Other jobs and Invoice; their other tabs stay as they are.
+        Pick a role to set a person&apos;s job access in one step, or tick individual tabs to fine-tune. A role only changes Graffiti, Work orders, Lawn care, Other jobs, Snow, Sidewalks and Invoice; their other tabs stay as they are.
       </p>
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {users.map((u) => (
@@ -624,6 +686,15 @@ function AdminTab({
                   );
                 })}
               </div>
+              {Object.values(u.tabAdmin ?? {}).some((v) => v === true) ? (
+                <button
+                  onClick={() => removeAll(u)}
+                  disabled={pending === `${u.id}:role`}
+                  style={{ ...editButtonStyle, color: "var(--text-dim)", marginTop: 10 }}
+                >
+                  Remove all access
+                </button>
+              ) : null}
               </>
             )}
           </div>
@@ -1266,7 +1337,7 @@ export default function HomePage() {
           {usesContent && content && visibleBaseTabs.length === 0 && (
             <Card>
               <p style={{ fontFamily: sans, fontSize: 14, color: "var(--text-dim)", margin: 0 }}>
-                No tabs are available for this account yet.
+                Your account is set up. Isaac will turn on the parts you need; check back once he has.
               </p>
             </Card>
           )}

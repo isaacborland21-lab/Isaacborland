@@ -38,17 +38,10 @@ export type PublicMetadata = {
   tabAdmin?: Partial<Record<ValidTab | ExtraPermission, boolean>>;
 };
 
-// Applied automatically to every new sign-up (see
-// app/api/webhooks/clerk/route.ts) so a brand-new, invite-only user can
-// immediately edit the lowest-stakes, most self-descriptive tabs without
-// the owner having to grant access by hand. Home and Projects are
-// deliberately left out — those stay owner-only until explicitly granted.
-// Food is also owner-only by default — it's Isaac's personal recipe box.
-// Graffiti (work tracker with photos and billing) is owner-only until granted per user.
-export const DEFAULT_TAB_ADMIN: Partial<Record<ValidTab, boolean>> = {
-  about: true,
-  contact: true,
-};
+// Applied automatically to every new sign-up (see app/api/webhooks/clerk/route.ts). Sign-up is open to
+// anyone, so a new account starts with no access at all: no tab, and no edit rights anywhere. The owner
+// approves crew from the Admin tab ("New sign-ups waiting"), which grants the right role in one tap.
+export const DEFAULT_TAB_ADMIN: Partial<Record<ValidTab, boolean>> = {};
 
 export function canEditTab(metadata: PublicMetadata | null | undefined, tab: ValidTab): boolean {
   if (!metadata) return false;
