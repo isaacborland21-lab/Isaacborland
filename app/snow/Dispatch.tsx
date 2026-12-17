@@ -32,7 +32,8 @@ import {
   spotElapsedMs,
   totalDoneMs,
 } from "@/lib/snowDispatch";
-import { errMsg } from "./pdf";
+
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 
 /** Re-renders every 30s while enabled, so live "in progress" timers tick up. */
 function useNow(enabled: boolean): number {
