@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { PublicMetadata } from "@/lib/supabaseAdmin";
-import { applyRole, isRole } from "@/lib/roles";
+import { applyRole, isRole, Role } from "@/lib/roles";
 
-// Gives one user a role preset (graffiti crew / jobs crew / manager / none) in one step. Owner-only.
+// Gives one user a role preset (graffiti crew / snow crew / jobs crew / manager / none) in one step. Owner-only.
 // It only touches the job switches a role controls; the owner's own account can't be changed here.
+// With { clearAll: true } instead of a role, it turns off every tab and switch for that user
+// ("Remove all access"), for someone who has left or an account the owner doesn't recognize.
 export async function PUT(request: Request) {
   const { userId } = auth();
   if (!userId) {
@@ -17,15 +19,15 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "Owner only." }, { status: 403 });
   }
 
-  let body: { targetUserId?: string; role?: string };
+  let body: { targetUserId?: string; role?: string; clearAll?: boolean };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const { targetUserId, role } = body;
-  if (!targetUserId || typeof targetUserId !== "string" || !isRole(role)) {
+  const { targetUserId, role, clearAll } = body;
+  if (!targetUserId || typeof targetUserId !== "string" || (clearAll !== true && !isRole(role))) {
     return NextResponse.json({ error: "Bad request." }, { status: 400 });
   }
 
@@ -41,7 +43,7 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "The owner always has full access." }, { status: 400 });
   }
 
-  const tabAdmin = applyRole(currentMetadata.tabAdmin ?? {}, role);
+  const tabAdmin = clearAll === true ? {} : applyRole(currentMetadata.tabAdmin ?? {}, role as Role);
   try {
     await client.users.updateUserMetadata(targetUserId, {
       publicMetadata: { ...currentMetadata, tabAdmin },
