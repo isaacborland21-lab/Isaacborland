@@ -6,8 +6,13 @@ import {
   BOARD_DAYS,
   BoardData,
   BoardRec,
+  BoardSet,
   Day,
   KIND_LABEL,
+  MAX_SET_NOTE,
+  SET_KINDS,
+  SET_LABEL,
+  SetKind,
   WEATHER_URL,
   WxDay,
   snowText,
@@ -15,12 +20,25 @@ import {
   wmoIcon,
 } from "@/lib/snowBoard";
 
-// The Snow Day Board: who's around for a snow day + the 14-day Bozeman forecast. Read-only — it shows
-// what the morning refresh task pulled from each crew member's Google Calendar into Supabase. The
-// forecast lives in the schedule table's header, so each day's weather sits directly above that day's
-// crew column and the two scroll together.
+// The Snow Day Board: who's around for a snow day + the 14-day Bozeman forecast. It shows what the
+// morning refresh task pulled from each crew member's Google Calendar into Supabase, and anyone on snow
+// can tap a block to set that person's day to busy, on snow, or out by hand (it wins over the calendar
+// until cleared). The forecast lives in the schedule table's header, so each day's weather sits directly
+// above that day's crew column and the two scroll together.
 
-type SheetState = { name: string; day: Day; rec: BoardRec } | null;
+type SheetState = { crewId: string; name: string; day: Day } | null;
+
+const EMPTY_REC: BoardRec = { kind: "clear", label: "", allDay: "", events: [] };
+
+function firstName(name: string): string {
+  return name.split(" ")[0] || name;
+}
+
+function setWhen(at: string): string {
+  const dt = new Date(at);
+  if (isNaN(dt.getTime())) return "";
+  return dt.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + ", " + dt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
 
 export default function SnowBoard({ active = true }: { active?: boolean }) {
   const [data, setData] = useState<BoardData | null>(null);
@@ -29,6 +47,9 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
   const [wx, setWx] = useState<Record<string, WxDay>>({});
   const [wxFailed, setWxFailed] = useState(false);
   const [sheet, setSheet] = useState<SheetState>(null);
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState<SetKind | "clear" | null>(null);
+  const [saveError, setSaveError] = useState("");
 
   const days = useMemo<Day[]>(() => windowDays(new Date(), BOARD_DAYS), []);
 
@@ -107,13 +128,78 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
   function cellClass(kind: string): string {
     if (kind === "out") return `${s.mk} ${s.out}`;
     if (kind === "snow") return `${s.mk} ${s.snow}`;
-    if (kind === "booked") return `${s.mk} ${s.booked}`;
+    if (kind === "booked" || kind === "busy") return `${s.mk} ${s.booked}`;
     return `${s.mk} ${s.clear}`;
   }
 
   function recFor(crewId: string, dayKey: string): BoardRec {
-    return sched[`${crewId}__${dayKey}`] ?? { kind: "clear", label: "", allDay: "", events: [] };
+    return sched[`${crewId}__${dayKey}`] ?? EMPTY_REC;
   }
+
+  function openSheet(crewId: string, name: string, day: Day) {
+    const rec = recFor(crewId, day.key);
+    setNote(rec.set?.note ?? "");
+    setSaveError("");
+    setSaving(null);
+    setSheet({ crewId, name, day });
+  }
+
+  /** Put one block's new record into the board without reloading it. */
+  function patchRec(key: string, next: BoardRec) {
+    setData((d) => (d ? { ...d, sched: { ...d.sched, [key]: next } } : d));
+  }
+
+  async function saveSet(kind: SetKind) {
+    if (!sheet || saving) return;
+    const key = `${sheet.crewId}__${sheet.day.key}`;
+    const before = recFor(sheet.crewId, sheet.day.key);
+    setSaving(kind);
+    setSaveError("");
+    try {
+      const r = await fetch("/api/snow/board/set", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ crew_id: sheet.crewId, date: sheet.day.key, kind, note }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { set?: BoardSet; error?: string };
+      if (!r.ok || !j.set) throw new Error(j.error || "Couldn’t save — try again.");
+      const set = { ...j.set, kind } as BoardSet;
+      const calKind = before.set ? before.calKind ?? "clear" : before.kind;
+      const calLabel = before.set ? before.calLabel ?? "" : before.label;
+      patchRec(key, { ...before, kind, label: set.note, calKind, calLabel, set });
+      setSheet(null);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "Couldn’t save — try again.");
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  async function clearSet() {
+    if (!sheet || saving) return;
+    const key = `${sheet.crewId}__${sheet.day.key}`;
+    const before = recFor(sheet.crewId, sheet.day.key);
+    setSaving("clear");
+    setSaveError("");
+    try {
+      const r = await fetch("/api/snow/board/set", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ crew_id: sheet.crewId, date: sheet.day.key }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) throw new Error(j.error || "Couldn’t clear it — try again.");
+      patchRec(key, { ...before, kind: before.calKind ?? "clear", label: before.calLabel ?? "", calKind: undefined, calLabel: undefined, set: null });
+      setSheet(null);
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "Couldn’t clear it — try again.");
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  const sheetRec = sheet ? recFor(sheet.crewId, sheet.day.key) : null;
+  const canSet = data?.canSet !== false;
 
   return (
     <div className={s.root}>
@@ -183,28 +269,25 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
                     <td className={`${s.name} ${s.namecol}`}>{m.name}</td>
                     {days.map((day) => {
                       const rec = recFor(m.id, day.key);
-                      const hasDetail = rec.events.length > 0 || rec.kind === "out" || !!rec.allDay;
+                      const meta = rec.label || (rec.set ? `set by ${firstName(rec.set.byName)}` : "");
+                      const open = () => openSheet(m.id, m.name, day);
                       return (
                         <td key={day.key} className={`${s.cell} ${s.dcol}`}>
                           <div
-                            className={`${cellClass(rec.kind)} ${hasDetail ? s.tap : ""}`}
-                            role={hasDetail ? "button" : undefined}
-                            tabIndex={hasDetail ? 0 : undefined}
-                            aria-label={hasDetail ? `${m.name} ${day.long}: ${KIND_LABEL[rec.kind]}` : undefined}
-                            onClick={hasDetail ? () => setSheet({ name: m.name, day, rec }) : undefined}
-                            onKeyDown={
-                              hasDetail
-                                ? (e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault();
-                                      setSheet({ name: m.name, day, rec });
-                                    }
-                                  }
-                                : undefined
-                            }
+                            className={`${cellClass(rec.kind)} ${s.tap} ${rec.set ? s.handSet : ""}`}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`${m.name} ${day.long}: ${rec.kind === "clear" ? "nothing set" : KIND_LABEL[rec.kind]}. Tap to change.`}
+                            onClick={open}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                open();
+                              }
+                            }}
                           >
                             <div className={s.lab}>{KIND_LABEL[rec.kind]}</div>
-                            {rec.label ? <div className={s.metaLine}>{rec.label}</div> : null}
+                            {meta ? <div className={s.metaLine}>{meta}</div> : null}
                           </div>
                         </td>
                       );
@@ -245,15 +328,16 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
       <div className={s.legend}>
         <span><i className={`${s.dot} ${s.dotSnow}`} /> On snow</span>
         <span><i className={`${s.dot} ${s.dotOut}`} /> Out</span>
-        <span><i className={`${s.dot} ${s.dotBooked}`} /> Booked</span>
+        <span><i className={`${s.dot} ${s.dotBooked}`} /> Busy / Booked</span>
         <span><i className={`${s.dot} ${s.dotClear}`} /> Clear</span>
       </div>
 
       <p className={s.note}>
         Pulled from each crew member&rsquo;s Google Calendar. Scroll sideways to see all 14 days — the forecast sits right above each day&rsquo;s
-        column. <b>On snow</b> = already slotted for a snow shift that day. <b>Out</b> = away. <b>Booked</b> = other work on the books, but could be
-        pulled. <b>Clear</b> = nothing on their calendar. Tap any day with a marker to see the details. Snow days (forecast snow) are highlighted in
-        ice blue. Always confirm the morning of.
+        column. <b>On snow</b> = already slotted for a snow shift that day. <b>Out</b> = away. <b>Busy</b> / <b>Booked</b> = other work on the books,
+        but could be pulled. <b>Clear</b> = nothing on their calendar. Tap any block to see the details or set it to busy, on snow, or out by hand;
+        a hand-set block has a dashed edge and stays until someone puts it back to the calendar. Snow days (forecast snow) are highlighted in ice
+        blue. Always confirm the morning of.
       </p>
 
       {/* ---------- detail sheet ---------- */}
@@ -262,19 +346,76 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
         <button className={s.closex} aria-label="Close" onClick={() => setSheet(null)}>
           &times;
         </button>
-        {sheet ? (
+        {sheet && sheetRec ? (
           <>
             <h3 className={s.sheetName}>{sheet.name}</h3>
             <div className={s.sheetWhen}>{sheet.day.long}</div>
-            {sheet.rec.kind === "out" ? (
-              <div className={`${s.allday} ${s.alldayOut}`}>Out{sheet.rec.label ? ` — ${sheet.rec.label}` : ""}</div>
-            ) : sheet.rec.allDay ? (
-              <div className={s.allday}>{sheet.rec.allDay}</div>
-            ) : null}
-            {!sheet.rec.events.length && sheet.rec.kind !== "out" ? (
-              <div className={s.sheetWhen}>No timed events.</div>
-            ) : null}
-            {sheet.rec.events.map((ev, i) => (
+
+            {/* ---- set a status by hand ---- */}
+            {canSet ? (
+              <div className={s.setBox}>
+                <div className={s.setHead}>
+                  {sheetRec.set ? (
+                    <>
+                      Set to <b>{SET_LABEL[sheetRec.set.kind]}</b>
+                      {sheetRec.set.byName ? ` by ${sheetRec.set.byName}` : ""}
+                      {sheetRec.set.at ? ` · ${setWhen(sheetRec.set.at)}` : ""}
+                    </>
+                  ) : (
+                    "Tap a status to set this day"
+                  )}
+                </div>
+                <div className={s.setBtns}>
+                  {SET_KINDS.map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`${s.setBtn} ${s["setBtn_" + k]} ${sheetRec.set?.kind === k ? s.setBtnOn : ""}`}
+                      aria-pressed={sheetRec.set?.kind === k}
+                      disabled={!!saving}
+                      onClick={() => saveSet(k)}
+                    >
+                      {saving === k ? "Saving…" : SET_LABEL[k]}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  className={s.setNote}
+                  type="text"
+                  value={note}
+                  maxLength={MAX_SET_NOTE}
+                  placeholder="Note (optional), e.g. Bridger job till 2"
+                  onChange={(e) => setNote(e.target.value)}
+                  aria-label="Note"
+                />
+                {sheetRec.set ? (
+                  <button type="button" className={s.setClear} disabled={!!saving} onClick={clearSet}>
+                    {saving === "clear" ? "Clearing…" : "Back to calendar"}
+                  </button>
+                ) : null}
+                {saveError ? <div className={s.setErr}>{saveError}</div> : null}
+              </div>
+            ) : (
+              <div className={s.sheetWhen}>Setting a status here isn&rsquo;t switched on yet.</div>
+            )}
+
+            {/* ---- what the calendar says ---- */}
+            <div className={s.calHead}>From calendar</div>
+            {(() => {
+              const calKind = sheetRec.set ? sheetRec.calKind ?? "clear" : sheetRec.kind;
+              const calLabel = sheetRec.set ? sheetRec.calLabel ?? "" : sheetRec.label;
+              return (
+                <>
+                  {calKind === "out" ? (
+                    <div className={`${s.allday} ${s.alldayOut}`}>Out{calLabel ? ` — ${calLabel}` : ""}</div>
+                  ) : sheetRec.allDay ? (
+                    <div className={s.allday}>{sheetRec.allDay}</div>
+                  ) : null}
+                  {!sheetRec.events.length && calKind !== "out" && !sheetRec.allDay ? <div className={s.sheetWhen}>Nothing on the calendar.</div> : null}
+                </>
+              );
+            })()}
+            {sheetRec.events.map((ev, i) => (
               <div key={i} className={s.ev}>
                 <div className={s.evAt}>{ev.at || "—"}</div>
                 <div className={s.evT}>{ev.t}</div>

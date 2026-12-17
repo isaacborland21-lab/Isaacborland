@@ -91,3 +91,23 @@
 .evAt { flex: 0 0 76px; color: var(--ice); font-weight: 700; font-size: 13px; }
 .evT { font-size: 14.5px; }
 .closex { position: absolute; top: 12px; right: 15px; border: 0; background: none; color: var(--text-dim); font-size: 22px; cursor: pointer; line-height: 1; }
+
+/* hand-set status (tap a block -> busy / on snow / out) */
+.handSet { border-style: dashed; border-width: 1.5px; }
+.setBox { border: 1px solid var(--surface-border); border-radius: 14px; padding: 12px; margin-bottom: 16px; background: color-mix(in srgb, var(--bg) 35%, transparent); }
+.setHead { font-size: 13px; color: var(--text-dim); margin-bottom: 10px; }
+.setHead b { color: var(--text); }
+.setBtns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.setBtn { min-height: 48px; border-radius: 12px; border: 1.5px solid var(--surface-border); background: transparent; color: var(--text); font-size: 15px; font-weight: 800; cursor: pointer; touch-action: manipulation; }
+.setBtn:disabled { opacity: .6; cursor: default; }
+.setBtn_busy { border-color: color-mix(in srgb, var(--booked) 55%, transparent); color: var(--booked); }
+.setBtn_snow { border-color: color-mix(in srgb, var(--ice) 60%, transparent); color: var(--ice); }
+.setBtn_out { border-color: color-mix(in srgb, var(--out) 55%, transparent); color: var(--out); }
+.setBtnOn.setBtn_busy { background: color-mix(in srgb, var(--booked) 22%, transparent); border-color: var(--booked); }
+.setBtnOn.setBtn_snow { background: color-mix(in srgb, var(--ice) 22%, transparent); border-color: var(--ice); }
+.setBtnOn.setBtn_out { background: color-mix(in srgb, var(--out) 22%, transparent); border-color: var(--out); }
+.setNote { width: 100%; box-sizing: border-box; margin-top: 10px; padding: 11px 12px; border-radius: 10px; border: 1px solid var(--surface-border); background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--text); font-size: 16px; }
+.setClear { margin-top: 10px; width: 100%; min-height: 42px; border-radius: 10px; border: 1px solid var(--surface-border); background: transparent; color: var(--text-dim); font-size: 14px; font-weight: 700; cursor: pointer; }
+.setErr { margin-top: 8px; color: var(--out); font-size: 13px; font-weight: 600; }
+.calHead { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--text-dim); margin-bottom: 8px; }
+.sheet { max-height: 88vh; overflow-y: auto; }
