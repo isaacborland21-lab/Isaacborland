@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import styles from "../graffiti/graffiti.module.css";
 import extra from "./jobs.module.css";
+import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
 import { apiJson, lookupPlace, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg, fmtDate, fmtTime } from "../graffiti/GraffitiTab";
 import { CITIES, CITY_NAMES, City, MAX_MINUTES, autoCity, fmtDur, isCity, money } from "@/lib/graffiti";
@@ -567,16 +568,16 @@ function AddForm({ jtype, canBill, toast, onCreated }: { jtype: JobType; canBill
    Job detail sheet
    ====================================================================== */
 
-function PhotoFig({ label, name }: { label: string; name: string | null }) {
+function PhotoFig({ label, name, onOpen }: { label: string; name: string | null; onOpen: () => void }) {
   const u = jobPhoto(name);
   return (
     <figure>
       <figcaption>{label}</figcaption>
       {u ? (
-        <a href={u} target="_blank" rel="noopener noreferrer">
+        <button type="button" className={styles.photoBtn} onClick={onOpen} aria-label={`View the ${label} photo full size`} data-testid="photo-open">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={u} alt={`${label} photo`} loading="lazy" />
-        </a>
+        </button>
       ) : (
         <div className={styles.ph}>No photo</div>
       )}
@@ -613,6 +614,16 @@ function JobSheet({
   const [price, setPrice] = useState(job.price_cents != null ? (job.price_cents / 100).toFixed(2) : "");
   const [mats, setMats] = useState<MatRow[]>(toRows(job));
   const [busy, setBusy] = useState(false);
+  // the photo viewer: pages through the Before / After photos that exist
+  const [viewer, setViewer] = useState<number | null>(null);
+  const shots: ViewerPhoto[] = [
+    { label: "Before", url: jobPhoto(job.before_photo) },
+    { label: "After", url: jobPhoto(job.after_photo) },
+  ].flatMap((x) => (x.url ? [{ label: x.label, url: x.url }] : []));
+  const openShot = (label: string) => {
+    const i = shots.findIndex((x) => x.label === label);
+    if (i >= 0) setViewer(i);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -696,9 +707,10 @@ function JobSheet({
         {job.status === "done" && job.duration_min != null && <div className={`${styles.bigtimer} ${styles.done}`}>{fmtDur(job.duration_min)}</div>}
 
         <div className={styles.photos}>
-          <PhotoFig label="Before" name={job.before_photo} />
-          <PhotoFig label="After" name={job.after_photo} />
+          <PhotoFig label="Before" name={job.before_photo} onOpen={() => openShot("Before")} />
+          <PhotoFig label="After" name={job.after_photo} onOpen={() => openShot("After")} />
         </div>
+        {viewer !== null && shots[viewer] && <PhotoViewer photos={shots} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} />}
 
         {job.status === "in_progress" && (
           <div>

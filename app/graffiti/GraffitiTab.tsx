@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent, MouseEvent } from "react";
 import styles from "./graffiti.module.css";
+import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
 import {
   CHEMICAL_OPTIONS,
   canDeleteTag,
@@ -1630,16 +1631,16 @@ function AddForm({ active, toast, onCreated }: { active: boolean; toast: Toast; 
    Incident detail sheet
    ====================================================================== */
 
-function PhotoFig({ label, name }: { label: string; name: string | null }) {
+function PhotoFig({ label, name, onOpen }: { label: string; name: string | null; onOpen: () => void }) {
   const u = photoUrl(name);
   return (
     <figure>
       <figcaption>{label}</figcaption>
       {u ? (
-        <a href={u} target="_blank" rel="noopener noreferrer">
+        <button type="button" className={styles.photoBtn} onClick={onOpen} aria-label={`View the ${label} photo full size`} data-testid="photo-open">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={u} alt={`${label} photo`} loading="lazy" />
-        </a>
+        </button>
       ) : (
         <div className={styles.ph}>No photo</div>
       )}
@@ -1708,6 +1709,7 @@ function MorePhotos({
   const room = MAX_EXTRA_PHOTOS - photos.length;
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
+  const [viewer, setViewer] = useState<number | null>(null);
 
   async function add(files: File[]) {
     if (files.length === 0 || progress) return;
@@ -1763,6 +1765,12 @@ function MorePhotos({
     }
   }
 
+  // the photos the viewer pages through (tags whose file is missing are left out)
+  const shots = photos.flatMap((p) => {
+    const url = photoUrl(p.name);
+    return url ? [{ id: p.id, url, label: `${p.by ?? "Crew"} · ${fmtDate(p.at)} ${fmtTime(p.at)}` }] : [];
+  });
+
   const busy = progress !== null;
   const pick = (e: ChangeEvent<HTMLInputElement>) => {
     const files = filesOf(e.target);
@@ -1779,10 +1787,10 @@ function MorePhotos({
             return (
               <figure key={p.id} data-testid="more-photo">
                 {u && (
-                  <a href={u} target="_blank" rel="noopener noreferrer">
+                  <button type="button" className={styles.photoBtn} onClick={() => setViewer(shots.findIndex((x) => x.id === p.id))} aria-label="View this photo full size" data-testid="photo-open">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={u} alt={`Extra photo by ${p.by ?? "crew"}`} loading="lazy" />
-                  </a>
+                  </button>
                 )}
                 <button type="button" className={styles.photoX} aria-label="Remove this photo" data-testid="remove-photo" disabled={removing === p.id} onClick={() => void remove(p)}>
                   ×
@@ -1812,6 +1820,7 @@ function MorePhotos({
           Uploading {Math.min(progress.done + 1, progress.total)} of {progress.total}…
         </div>
       )}
+      {viewer !== null && shots[viewer] && <PhotoViewer photos={shots} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} />}
     </div>
   );
 }
@@ -1846,6 +1855,17 @@ function IncidentSheet({
   const [cbGal, setCbGal] = useState(inc.chem_gallons != null ? String(inc.chem_gallons) : "1");
   const [busy, setBusy] = useState(false);
   const [showErr, setShowErr] = useState(false);
+  // the photo viewer: pages through the As reported / Before / After photos that exist
+  const [viewer, setViewer] = useState<number | null>(null);
+  const shots: ViewerPhoto[] = [
+    { label: "As reported", url: photoUrl(inc.report_photo) },
+    { label: "Before", url: photoUrl(inc.before_photo) },
+    { label: "After", url: photoUrl(inc.after_photo) },
+  ].flatMap((x) => (x.url ? [{ label: x.label, url: x.url }] : []));
+  const openShot = (label: string) => {
+    const i = shots.findIndex((x) => x.label === label);
+    if (i >= 0) setViewer(i);
+  };
   // starting or finishing needs all three details (what the crew typed here counts)
   const lacking = [...missingDetails({ surface, chemical }, true), ...(cbOn && !cbKind ? [BILLBACK_LACKING] : [])];
   const locked = lacking.length > 0;
@@ -1951,10 +1971,11 @@ function IncidentSheet({
         )}
 
         <div className={styles.photos}>
-          {inc.report_photo && <PhotoFig label="As reported" name={inc.report_photo} />}
-          <PhotoFig label="Before" name={inc.before_photo} />
-          <PhotoFig label="After" name={inc.after_photo} />
+          {inc.report_photo && <PhotoFig label="As reported" name={inc.report_photo} onOpen={() => openShot("As reported")} />}
+          <PhotoFig label="Before" name={inc.before_photo} onOpen={() => openShot("Before")} />
+          <PhotoFig label="After" name={inc.after_photo} onOpen={() => openShot("After")} />
         </div>
+        {viewer !== null && shots[viewer] && <PhotoViewer photos={shots} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} />}
 
         <MorePhotos inc={inc} toast={toast} onPhotos={onPhotos} />
 
