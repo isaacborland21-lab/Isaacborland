@@ -37,7 +37,7 @@ export async function PUT(request: Request, { params }: Ctx) {
 
   // ---- status change: owner or the assignee ----
   if (typeof body.action === "string" && STATUS_ACTIONS.has(body.action)) {
-    if (!who.owner && location.assigned_to !== who.userId) {
+    if (!who.manage && location.assigned_to !== who.userId) {
       // Crew put on the whole route (Assign tab) see every spot on it in their Work view, so they may work any
       // of them, not only the spots pinned to them by name. Same rule as the list in GET /api/snow/dispatch.
       const onRoute = await db
@@ -66,8 +66,8 @@ export async function PUT(request: Request, { params }: Ctx) {
     return NextResponse.json({ location: after }, { headers: noStore });
   }
 
-  // ---- edit: owner only ----
-  if (!who.owner) return fail("Only Isaac can change a spot.", 403);
+  // ---- edit: owner or a snow manager ----
+  if (!who.manage) return fail("Only Isaac or a snow manager can change a spot.", 403);
   const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
   // Split the edit: name/pin/address/notes belong to the SHARED place; everything else is this placement.
   const patch: Record<string, unknown> = {}; // placement (per route)

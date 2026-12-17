@@ -33,9 +33,9 @@ export async function GET() {
 
   const snowType = await loadSnowType(db);
   // Crew see every spot on the routes they're on (plus any spot pinned straight to them), for today's storm.
-  // The owner sees everything.
+  // The owner and snow managers see everything.
   const inToday = (r: Record<string, unknown>) => !(Array.isArray(r.inactive_types) ? r.inactive_types : []).includes(snowType);
-  const visible = who.owner
+  const visible = who.manage
     ? rows
     : rows.filter((r) => inToday(r) && (myRoutes.has(Number((r as { route_id: unknown }).route_id)) || (r as { assigned_to?: string }).assigned_to === who.userId));
   // Spot name/pin/notes + map + photos are shared per place, so load them by place id and hand each
@@ -47,7 +47,7 @@ export async function GET() {
     return toLocation(withPlace(r, places), who.userId, photos.get(pid) ?? [], plans.get(pid) ?? null, planTypes.get(pid) ?? []);
   };
 
-  if (who.owner) {
+  if (who.manage) {
     const crew = await loadCrew();
     return NextResponse.json({ routes: allRoutes, locations: rows.map(toLoc), crew, owner: true, canManage: true, canSetStorm: who.canSetStorm, snowType }, { headers: noStore });
   }

@@ -158,9 +158,14 @@ type Fail = { ok: false; error: string };
 
 type Meta = { owner?: boolean; tabAdmin?: Record<string, boolean | undefined> } | null | undefined;
 
-/** Managing dispatch — creating routes, importing and assigning locations — is the owner's job. */
+/**
+ * Managing dispatch — routes, spots, plow plans, assigning crew, the plow log and reset: the owner, and anyone
+ * the owner gives the "assign & manage snow" switch in Admin. The switch only counts alongside the snow tab.
+ */
 export function canManageDispatch(meta: Meta): boolean {
-  return !!meta && meta.owner === true;
+  if (!meta) return false;
+  if (meta.owner === true) return true;
+  return meta.tabAdmin?.snow === true && meta.tabAdmin?.snowManage === true;
 }
 
 export function isDispatchStatus(v: unknown): v is DispatchStatus {

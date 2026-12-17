@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export async function POST() {
   const who = await requireDispatch();
   if (isResponse(who)) return who;
-  if (!who.owner) return fail("Only Isaac can reset the board.", 403);
+  if (!who.manage) return fail("Only Isaac or a snow manager can reset the board.", 403);
 
   const db = getSupabaseAdmin();
   const before = await db.from("snow_dispatch_locations").select(LOC_COLS).neq("status", "todo");
