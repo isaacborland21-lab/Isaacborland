@@ -1,21 +1,50 @@
 // Shared, client-safe types + helpers for the Snow Day Board (the crew-availability + weather view
-// inside the Snow removal tab). The board is read-only here: it shows what the morning refresh task
-// pulled from each crew member's Google Calendar into Supabase.
+// inside the Snow removal tab). It shows what the morning refresh task pulled from each crew member's
+// Google Calendar into Supabase, plus any status someone set by hand by tapping a block (busy / on snow /
+// out). Hand-set statuses live in their own table so the morning refresh never wipes them.
 
-export type BoardKind = "out" | "snow" | "booked" | "clear";
+export type BoardKind = "out" | "snow" | "booked" | "busy" | "clear";
+
+/** The statuses a person can pick by tapping a block. */
+export type SetKind = "busy" | "snow" | "out";
+export const SET_KINDS: SetKind[] = ["busy", "snow", "out"];
+export const SET_LABEL: Record<SetKind, string> = { busy: "Busy", snow: "On snow", out: "Out" };
+export const MAX_SET_NOTE = 60;
+
+export function isSetKind(v: unknown): v is SetKind {
+  return v === "busy" || v === "snow" || v === "out";
+}
 
 export type BoardEvent = { at: string; t: string };
 
-export type BoardRec = { kind: BoardKind; label: string; allDay: string; events: BoardEvent[] };
+/** A status someone set by hand. It wins over the calendar for that person and day until cleared. */
+export type BoardSet = { kind: SetKind; note: string; byName: string; at: string };
+
+export type BoardRec = {
+  kind: BoardKind;
+  label: string;
+  allDay: string;
+  events: BoardEvent[];
+  /** What the calendar said, kept so the sheet can show it under a hand-set status. */
+  calKind?: BoardKind;
+  calLabel?: string;
+  set?: BoardSet | null;
+};
 
 export type BoardCrew = { id: string; name: string };
 
-export type BoardData = { syncedAt: string | null; crew: BoardCrew[]; sched: Record<string, BoardRec> };
+export type BoardData = {
+  syncedAt: string | null;
+  crew: BoardCrew[];
+  sched: Record<string, BoardRec>;
+  /** False until the snowday_override table exists, so the sheet can say editing isn't set up yet. */
+  canSet?: boolean;
+};
 
 export const BOZEMAN = { lat: 45.6793, lon: -111.0373 };
 export const BOARD_DAYS = 14;
 
-export const KIND_LABEL: Record<BoardKind, string> = { out: "Out", snow: "Snow", booked: "Booked", clear: "—" };
+export const KIND_LABEL: Record<BoardKind, string> = { out: "Out", snow: "On snow", booked: "Booked", busy: "Busy", clear: "—" };
 
 export type Day = { key: string; dow: string; md: string; long: string };
 
