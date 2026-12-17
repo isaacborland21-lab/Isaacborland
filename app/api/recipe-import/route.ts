@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { auth, clerkClient } from "@clerk/nextjs/server";
-import { canEditTab, PublicMetadata } from "@/lib/supabaseAdmin";
+import { auth } from "@clerk/nextjs/server";
+import { currentUser } from "@/lib/currentUser";
+import { canEditTab } from "@/lib/supabaseAdmin";
 
 // Imports a recipe from a link. Almost every recipe site embeds a
 // schema.org "Recipe" object as JSON-LD for Google's rich results, with
@@ -157,9 +158,8 @@ export async function POST(request: Request) {
   const { userId } = auth();
   if (!userId) return fail("Not signed in.", 401);
 
-  const client = await clerkClient();
-  const user = await client.users.getUser(userId);
-  if (!canEditTab(user.publicMetadata as PublicMetadata, "food")) {
+  const me = await currentUser();
+  if (!me || !canEditTab(me.meta, "food")) {
     return fail("Not permitted to add recipes.", 403);
   }
 

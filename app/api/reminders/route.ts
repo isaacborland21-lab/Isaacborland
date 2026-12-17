@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
+import { currentUser } from "@/lib/currentUser";
+import { canEditTab } from "@/lib/supabaseAdmin";
 import { fetchReminders } from "@/lib/caldav";
 
 // Room dashboard reminders feed.
@@ -22,6 +24,12 @@ export async function GET() {
   const { userId } = auth();
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  }
+  // The room dashboard is for the owner and people with the Home tab. A new sign-up gets nothing here,
+  // and this check reads the session token, so it costs no call to Clerk.
+  const me = await currentUser();
+  if (!me || !canEditTab(me.meta, "home")) {
+    return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   }
 
   let meta: PrivateMetadata = {};

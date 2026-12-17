@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
+import { currentUser } from "@/lib/currentUser";
+import { canEditTab } from "@/lib/supabaseAdmin";
 import { eventsBetween, CalendarEvent } from "@/lib/ical";
 
 // Room dashboard calendar feed.
@@ -43,6 +45,12 @@ export async function GET() {
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
+  // The room dashboard is for the owner and people with the Home tab. A new sign-up gets nothing here,
+  // and this check reads the session token, so it costs no call to Clerk.
+  const me = await currentUser();
+  if (!me || !canEditTab(me.meta, "home")) {
+    return NextResponse.json({ error: "Not permitted." }, { status: 403 });
+  }
 
   let raw = "";
   try {
@@ -73,6 +81,8 @@ export async function GET() {
         const res = await fetch(src.url, {
           next: { revalidate: 300 },
           headers: { Accept: "text/calendar" },
+          // A link that never answers would otherwise hold the request open until Vercel kills it.
+          signal: AbortSignal.timeout(10_000),
         });
         if (!res.ok) {
           errors.push(`${name}: iCloud returned ${res.status}`);
