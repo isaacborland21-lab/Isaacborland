@@ -284,21 +284,9 @@ type StatusLoc = {
 };
 type StatusResp = { snowType: SnowType; routes: StatusRoute[]; locations: StatusLoc[]; me: string };
 
-function StatusBar({ done, inProgress, total }: { done: number; inProgress: number; total: number }) {
-  const d = total ? (done / total) * 100 : 0;
-  const p = total ? (inProgress / total) * 100 : 0;
-  return (
-    <div className={s.sbar} aria-hidden="true">
-      <span className={s.sbarDone} style={{ width: `${d}%` }} />
-      <span className={s.sbarProg} style={{ width: `${p}%` }} />
-    </div>
-  );
-}
-
-/** The "where is everyone" page: every route (or person) with how far along they are. Any crew can see it. */
+/** The "where is everyone" page: each person with what they're on, what they've done and what's left. Any crew can see it. */
 function StatusView({ active }: { active: boolean }) {
   const [data, setData] = useState<StatusResp | null>(null);
-  const [mode, setMode] = useState<"route" | "person">("route");
   const [err, setErr] = useState("");
   useEffect(() => {
     if (!active) return;
@@ -326,46 +314,7 @@ function StatusView({ active }: { active: boolean }) {
   if (!data) return <p className={s.progSub}>Loading…</p>;
   return (
     <div className={s.status}>
-      <span className={s.viewToggle} role="group" aria-label="Group status by">
-        <button type="button" className={mode === "route" ? s.viewOn : ""} aria-pressed={mode === "route"} onClick={() => setMode("route")} data-testid="status-by-route">
-          By route
-        </button>
-        <button type="button" className={mode === "person" ? s.viewOn : ""} aria-pressed={mode === "person"} onClick={() => setMode("person")} data-testid="status-by-person">
-          By person
-        </button>
-      </span>
-      {mode === "route" ? <StatusByRoute routes={data.routes} /> : <StatusByPerson locations={data.locations} />}
-    </div>
-  );
-}
-
-function StatusByRoute({ routes }: { routes: StatusRoute[] }) {
-  return (
-    <div className={s.statusList}>
-      {routes.map((r) => (
-        <div key={r.id} className={s.statusRow} data-testid="status-route">
-          <div className={s.statusHead}>
-            <strong>{r.name}</strong>
-            <span className={s.statusCount}>
-              {r.done}/{r.total} done
-            </span>
-          </div>
-          <StatusBar done={r.done} inProgress={r.in_progress} total={r.total} />
-          <div className={s.statusMeta}>
-            {r.assignees.length ? r.assignees.map((a) => (
-              <span key={a.user_id} className={s.spotRouteChip}>
-                {a.name ?? "crew"}
-              </span>
-            )) : (
-              <span className={s.spotNoRoute}>no one assigned</span>
-            )}
-            <span className={s.statusNums}>
-              {r.in_progress} in progress · {r.todo} left
-            </span>
-          </div>
-        </div>
-      ))}
-      {routes.length === 0 && <p className={s.progSub}>No routes yet.</p>}
+      <StatusByPerson locations={data.locations} />
     </div>
   );
 }
