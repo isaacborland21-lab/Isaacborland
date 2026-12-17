@@ -153,12 +153,15 @@ export default function Dispatch({
   }
 
   async function resetAll() {
-    if (typeof window !== "undefined" && !window.confirm("Reset every spot back to “to do” for a fresh storm? Who started and finished each spot is saved in the plow log first.")) return;
+    if (typeof window !== "undefined" && !window.confirm("Reset every spot back to “to do” and unassign everyone for a fresh storm? Who started and finished each spot is saved in the plow log first.")) return;
     setResetting(true);
     try {
-      const { reset } = await apiJson<{ reset: number }>(`/api/snow/dispatch/reset`, { method: "POST" });
+      const { reset, unassigned } = await apiJson<{ reset: number; unassigned: number }>(`/api/snow/dispatch/reset`, { method: "POST" });
       await load();
-      say(reset ? `Board reset — ${reset} spot${reset === 1 ? "" : "s"} back to to-do.` : "Board was already clear.");
+      const bits: string[] = [];
+      if (reset) bits.push(`${reset} spot${reset === 1 ? "" : "s"} back to to-do`);
+      if (unassigned) bits.push(`${unassigned} unassigned`);
+      say(bits.length ? `Board reset — ${bits.join(", ")}.` : "Board was already clear.");
     } catch (e) {
       say(errMsg(e));
     } finally {
