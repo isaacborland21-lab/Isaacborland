@@ -13,7 +13,7 @@ export type BoardCrew = { id: string; name: string };
 export type BoardData = { syncedAt: string | null; crew: BoardCrew[]; sched: Record<string, BoardRec> };
 
 export const BOZEMAN = { lat: 45.6793, lon: -111.0373 };
-export const BOARD_DAYS = 7;
+export const BOARD_DAYS = 14;
 
 export const KIND_LABEL: Record<BoardKind, string> = { out: "Out", snow: "Snow", booked: "Booked", clear: "—" };
 
@@ -47,7 +47,7 @@ export type WxDay = { code: number; hi: number; lo: number; snow: number; pop: n
 export const WEATHER_URL =
   `https://api.open-meteo.com/v1/forecast?latitude=${BOZEMAN.lat}&longitude=${BOZEMAN.lon}` +
   `&daily=weather_code,temperature_2m_max,temperature_2m_min,snowfall_sum,precipitation_probability_max` +
-  `&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=America%2FDenver&forecast_days=7`;
+  `&temperature_unit=fahrenheit&precipitation_unit=inch&timezone=America%2FDenver&forecast_days=14`;
 
 export function wmoIcon(code: number, snow: number): string {
   if (snow > 0) return "❄️";
