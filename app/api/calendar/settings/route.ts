@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
+import { currentUser } from "@/lib/currentUser";
+import { canEditTab } from "@/lib/supabaseAdmin";
 
 // Lets a signed-in user manage their own dashboard calendar link(s).
 // Stored in that user's Clerk privateMetadata — unlike publicMetadata
@@ -21,6 +23,12 @@ export async function GET() {
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
   }
+  // The room dashboard is for the owner and people with the Home tab. A new sign-up gets nothing here,
+  // and this check reads the session token, so it costs no call to Clerk.
+  const me = await currentUser();
+  if (!me || !canEditTab(me.meta, "home")) {
+    return NextResponse.json({ error: "Not permitted." }, { status: 403 });
+  }
   const client = await clerkClient();
   const user = await client.users.getUser(userId);
   const meta = (user.privateMetadata ?? {}) as PrivateMetadata;
@@ -31,6 +39,12 @@ export async function PUT(request: Request) {
   const { userId } = auth();
   if (!userId) {
     return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  }
+  // The room dashboard is for the owner and people with the Home tab. A new sign-up gets nothing here,
+  // and this check reads the session token, so it costs no call to Clerk.
+  const me = await currentUser();
+  if (!me || !canEditTab(me.meta, "home")) {
+    return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   }
 
   const body = await request.json().catch(() => null);

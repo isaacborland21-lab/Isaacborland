@@ -3,8 +3,8 @@ import { auth } from "@clerk/nextjs/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { currentUser, SuggestionRow, toView } from "@/lib/suggestions";
 
-// GET  /api/suggestions  -> every suggestion (newest first) for any signed-in user
-// POST /api/suggestions  -> submit a new suggestion; any signed-in user may
+// GET  /api/suggestions  -> every suggestion (newest first), for anyone with the Projects tab
+// POST /api/suggestions  -> submit a new suggestion; anyone with the Projects tab may
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -14,6 +14,9 @@ const MAX_PENDING_PER_USER = 20;
 export async function GET() {
   const { userId } = auth();
   if (!userId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const me = await currentUser(userId);
+  // Suggestions live on the Projects tab, so only people who have that tab can read, add or vote on them.
+  if (!me.canReview) return NextResponse.json({ error: "Not permitted." }, { status: 403 });
 
   const supabase = getSupabaseAdmin();
   const { data, error } = await supabase
@@ -23,7 +26,6 @@ export async function GET() {
     .limit(300);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const me = await currentUser(userId);
   const suggestions = ((data ?? []) as SuggestionRow[]).map((r) => toView(r, userId));
   return NextResponse.json({ suggestions, canReview: me.canReview }, { headers: { "Cache-Control": "no-store" } });
 }
@@ -31,6 +33,9 @@ export async function GET() {
 export async function POST(request: Request) {
   const { userId } = auth();
   if (!userId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const me = await currentUser(userId);
+  // Suggestions live on the Projects tab, so only people who have that tab can read, add or vote on them.
+  if (!me.canReview) return NextResponse.json({ error: "Not permitted." }, { status: 403 });
 
   let title = "";
   let details = "";
@@ -55,7 +60,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `You have ${MAX_PENDING_PER_USER} ideas waiting for review already.` }, { status: 429 });
   }
 
-  const me = await currentUser(userId);
   const { data, error } = await supabase
     .from("project_suggestions")
     .insert({ title, details, submitter_id: userId, submitter_name: me.name })

@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
-import { auth, clerkClient } from "@clerk/nextjs/server";
-import { getSupabaseAdmin, isValidTab, canEditTab, PublicMetadata } from "@/lib/supabaseAdmin";
+import { auth } from "@clerk/nextjs/server";
+import { currentUser } from "@/lib/currentUser";
+import { getSupabaseAdmin, isValidTab, canEditTab } from "@/lib/supabaseAdmin";
+
+// Largest page content accepted, in bytes of JSON. Projects (the biggest page) is far below this today; the cap
+// only stops a script from stuffing megabytes into a page that loads for everyone who can see it.
+const MAX_BYTES: Record<string, number> = { about: 20_000, contact: 20_000 };
+const DEFAULT_MAX_BYTES = 500_000;
 
 export async function PUT(request: Request, { params }: { params: { tab: string } }) {
   const { userId } = auth();
@@ -18,19 +24,25 @@ export async function PUT(request: Request, { params }: { params: { tab: string 
     return NextResponse.json({ error: "This tab has no editable content." }, { status: 400 });
   }
 
-  const client = await clerkClient();
-  const user = await client.users.getUser(userId);
-  const metadata = user.publicMetadata as PublicMetadata;
-
-  if (!canEditTab(metadata, tab)) {
+  const me = await currentUser();
+  if (!me || !canEditTab(me.meta, tab)) {
     return NextResponse.json({ error: "Not permitted to edit this tab." }, { status: 403 });
   }
 
+  const raw = await request.text();
+  const limit = MAX_BYTES[tab] ?? DEFAULT_MAX_BYTES;
+  if (raw.length > limit) {
+    return NextResponse.json({ error: "That's too much content to save." }, { status: 413 });
+  }
   let body: unknown;
   try {
-    body = await request.json();
+    body = JSON.parse(raw);
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+  // Every page is an object, except Projects, which is a list.
+  if (body === null || typeof body !== "object" || Array.isArray(body) !== (tab === "projects")) {
+    return NextResponse.json({ error: "Invalid content." }, { status: 400 });
   }
 
   const supabase = getSupabaseAdmin();

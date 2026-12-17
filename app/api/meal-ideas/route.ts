@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { auth, clerkClient } from "@clerk/nextjs/server";
-import { canEditTab, PublicMetadata } from "@/lib/supabaseAdmin";
+import { auth } from "@clerk/nextjs/server";
+import { currentUser } from "@/lib/currentUser";
+import { canEditTab } from "@/lib/supabaseAdmin";
 import { randomPrepMeals } from "@/lib/mealdb";
 
 // Returns fresh meal ideas (with ingredients and steps) from TheMealDB for
@@ -13,9 +14,8 @@ export async function POST(request: Request) {
   const { userId } = auth();
   if (!userId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
-  const client = await clerkClient();
-  const user = await client.users.getUser(userId);
-  if (!canEditTab(user.publicMetadata as PublicMetadata, "food")) {
+  const me = await currentUser();
+  if (!me || !canEditTab(me.meta, "food")) {
     return NextResponse.json({ error: "Not permitted to edit the meal plan." }, { status: 403 });
   }
 

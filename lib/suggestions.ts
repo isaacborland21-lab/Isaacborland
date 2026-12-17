@@ -1,8 +1,8 @@
 // Suggested projects: shared types + helpers for the /api/suggestions routes.
 // Server-only (imports the service-role Supabase client).
 
-import { clerkClient } from "@clerk/nextjs/server";
-import { canEditTab, PublicMetadata } from "@/lib/supabaseAdmin";
+import { canEditTab } from "@/lib/supabaseAdmin";
+import { currentUser as sessionUser } from "@/lib/currentUser";
 
 export type SuggestionStatus = "pending" | "accepted" | "declined";
 
@@ -54,15 +54,12 @@ export function toView(row: SuggestionRow, userId: string): SuggestionView {
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Looks up the signed-in user once: display name + whether they can review.
-export async function currentUser(userId: string) {
-  const client = await clerkClient();
-  const user = await client.users.getUser(userId);
-  const metadata = user.publicMetadata as PublicMetadata;
-  const full = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
-  const email = user.emailAddresses?.[0]?.emailAddress ?? "";
+// The signed-in user's display name + whether they can review (have the Projects tab). Read from the
+// session token (lib/currentUser), so it doesn't call Clerk on every request.
+export async function currentUser(_userId: string) {
+  const me = await sessionUser();
   return {
-    name: full || (email ? email.split("@")[0] : "Someone"),
-    canReview: canEditTab(metadata, "projects"),
+    name: me?.name ?? "Someone",
+    canReview: me ? canEditTab(me.meta, "projects") : false,
   };
 }

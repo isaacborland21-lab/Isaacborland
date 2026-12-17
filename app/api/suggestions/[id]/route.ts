@@ -23,6 +23,9 @@ async function loadRow(id: string) {
 export async function PATCH(request: Request, { params }: { params: { id: string } }) {
   const { userId } = auth();
   if (!userId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const me = await currentUser(userId);
+  // Suggestions live on the Projects tab, so only people who have that tab can read, add or vote on them.
+  if (!me.canReview) return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   if (!UUID_RE.test(params.id)) return NextResponse.json({ error: "Not found." }, { status: 404 });
 
   let action = "";
@@ -54,7 +57,6 @@ export async function PATCH(request: Request, { params }: { params: { id: string
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
   }
 
-  const me = await currentUser(userId);
   if (!me.canReview) return NextResponse.json({ error: "Only project editors can review suggestions." }, { status: 403 });
 
   const reviewed = { reviewed_at: new Date().toISOString(), reviewed_by: userId };
@@ -109,6 +111,9 @@ export async function PATCH(request: Request, { params }: { params: { id: string
 export async function DELETE(_request: Request, { params }: { params: { id: string } }) {
   const { userId } = auth();
   if (!userId) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
+  const me = await currentUser(userId);
+  // Suggestions live on the Projects tab, so only people who have that tab can read, add or vote on them.
+  if (!me.canReview) return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   if (!UUID_RE.test(params.id)) return NextResponse.json({ error: "Not found." }, { status: 404 });
 
   const { supabase, row, error } = await loadRow(params.id);
@@ -117,7 +122,6 @@ export async function DELETE(_request: Request, { params }: { params: { id: stri
 
   const ownPending = row.submitter_id === userId && row.status === "pending";
   if (!ownPending) {
-    const me = await currentUser(userId);
     if (!me.canReview) return NextResponse.json({ error: "You can only delete your own pending ideas." }, { status: 403 });
   }
 
