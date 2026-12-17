@@ -539,9 +539,6 @@
 .statusCount { font-variant-numeric: tabular-nums; font-weight: 700; }
 .statusMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); }
 .statusNums { margin-left: auto; font-variant-numeric: tabular-nums; }
-.sbar { position: relative; display: flex; height: 10px; border-radius: 999px; background: var(--surface-2, rgba(127,127,127,0.18)); overflow: hidden; }
-.sbarDone { background: #34c759; }
-.sbarProg { background: #0a84ff; }
 
 /* Multi-route picker + route crew chips */
 .routePick { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 8px; }
