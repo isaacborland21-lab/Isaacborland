@@ -15,8 +15,10 @@ import {
   wmoIcon,
 } from "@/lib/snowBoard";
 
-// The Snow Day Board: who's around for a snow day + the 7-day Bozeman forecast. Read-only — it shows
-// what the morning refresh task pulled from each crew member's Google Calendar into Supabase.
+// The Snow Day Board: who's around for a snow day + the 14-day Bozeman forecast. Read-only — it shows
+// what the morning refresh task pulled from each crew member's Google Calendar into Supabase. The
+// forecast lives in the schedule table's header, so each day's weather sits directly above that day's
+// crew column and the two scroll together.
 
 type SheetState = { name: string; day: Day; rec: BoardRec } | null;
 
@@ -115,10 +117,12 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
 
   return (
     <div className={s.root}>
-      {/* ---------- weather ---------- */}
+      {/* ---------- heading ---------- */}
       <div className={s.bar}>
-        <p className={s.secTitle}>7-day outlook</p>
+        <p className={s.secTitle}>Crew schedule &amp; 14-day forecast</p>
+        <span className={s.synced}>{syncedLabel}</span>
       </div>
+
       {wxFailed ? (
         <div className={s.wxmsg}>
           Couldn&rsquo;t load the live forecast here. Check{" "}
@@ -127,46 +131,9 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
           </a>
           . The schedule below still works.
         </div>
-      ) : (
-        <div className={s.wx}>
-          {days.map((day) => {
-            const w = wx[day.key];
-            const snowy = !!(w && w.snow > 0);
-            return (
-              <div key={day.key} className={`${s.day} ${snowy ? s.daySnow : ""}`}>
-                <div className={s.dow}>{day.dow}</div>
-                <div className={s.date}>{day.md}</div>
-                {w ? (
-                  <>
-                    <div className={s.ico}>{wmoIcon(w.code, w.snow)}</div>
-                    <div className={s.temps}>
-                      <span>{Math.round(w.hi)}&deg;</span> <span className={s.lo}>{Math.round(w.lo)}&deg;</span>
-                    </div>
-                    {w.snow > 0 ? (
-                      <div className={s.snowamt}>&#10052;&#65039; {snowText(w.snow)}</div>
-                    ) : (
-                      <div className={s.snowamtNone}>no snow</div>
-                    )}
-                    {w.pop != null && w.pop > 0 ? <div className={s.pop}>{w.pop}% precip</div> : null}
-                  </>
-                ) : (
-                  <>
-                    <div className={s.ico}>&hellip;</div>
-                    <div className={`${s.temps} ${s.lo}`}>&mdash;</div>
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      ) : null}
 
-      {/* ---------- crew schedule ---------- */}
-      <div className={s.bar} style={{ marginTop: 24 }}>
-        <p className={s.secTitle}>Crew schedule</p>
-        <span className={s.synced}>{syncedLabel}</span>
-      </div>
-
+      {/* ---------- weather + crew schedule (one grid, scrolls together) ---------- */}
       <div className={s.boardwrap}>
         <div className={s.scroll}>
           <table className={s.table}>
@@ -174,11 +141,30 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
               <tr>
                 <th className={`${s.thd} ${s.namehead} ${s.namecol}`}>Crew</th>
                 {days.map((day) => {
-                  const snowy = !!(wx[day.key] && wx[day.key].snow > 0);
+                  const w = wx[day.key];
+                  const snowy = !!(w && w.snow > 0);
                   return (
-                    <th key={day.key} className={`${s.thd} ${snowy ? s.thdSnow : ""}`}>
-                      {day.dow}
-                      <span className={s.d2}>{day.md}</span>
+                    <th key={day.key} className={`${s.thd} ${s.dcol} ${snowy ? s.thdSnow : ""}`}>
+                      <div className={`${s.wxhead} ${snowy ? s.wxSnow : ""}`}>
+                        <div className={s.dow}>{day.dow}</div>
+                        <div className={s.date}>{day.md}</div>
+                        {w ? (
+                          <>
+                            <div className={s.ico}>{wmoIcon(w.code, w.snow)}</div>
+                            <div className={s.temps}>
+                              <span>{Math.round(w.hi)}&deg;</span> <span className={s.lo}>{Math.round(w.lo)}&deg;</span>
+                            </div>
+                            {w.snow > 0 ? (
+                              <div className={s.snowamt}>&#10052;&#65039; {snowText(w.snow)}</div>
+                            ) : (
+                              <div className={s.snowamtNone}>no snow</div>
+                            )}
+                            {w.pop != null && w.pop > 0 ? <div className={s.pop}>{w.pop}% precip</div> : null}
+                          </>
+                        ) : (
+                          <div className={s.ico}>{wxFailed ? "\u2014" : "\u2026"}</div>
+                        )}
+                      </div>
                     </th>
                   );
                 })}
@@ -199,7 +185,7 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
                       const rec = recFor(m.id, day.key);
                       const hasDetail = rec.events.length > 0 || rec.kind === "out" || !!rec.allDay;
                       return (
-                        <td key={day.key} className={s.cell}>
+                        <td key={day.key} className={`${s.cell} ${s.dcol}`}>
                           <div
                             className={`${cellClass(rec.kind)} ${hasDetail ? s.tap : ""}`}
                             role={hasDetail ? "button" : undefined}
@@ -241,7 +227,7 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
                       else if (r.kind === "out") out++;
                     });
                     return (
-                      <td key={day.key}>
+                      <td key={day.key} className={s.dcol}>
                         <div className={s.fc}>
                           <div className={onSnow === 0 ? s.fcSnowZero : s.fcSnow}>{onSnow}</div>
                           {out > 0 ? <div className={s.fcOut}>{out} out</div> : null}
@@ -264,9 +250,10 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
       </div>
 
       <p className={s.note}>
-        Pulled from each crew member&rsquo;s Google Calendar. <b>On snow</b> = already slotted for a snow shift that day. <b>Out</b> = away.{" "}
-        <b>Booked</b> = other work on the books, but could be pulled. <b>Clear</b> = nothing on their calendar. Tap any day with a marker to see the
-        details. Snow-day columns (forecast snow) are highlighted in ice blue. Always confirm the morning of.
+        Pulled from each crew member&rsquo;s Google Calendar. Scroll sideways to see all 14 days — the forecast sits right above each day&rsquo;s
+        column. <b>On snow</b> = already slotted for a snow shift that day. <b>Out</b> = away. <b>Booked</b> = other work on the books, but could be
+        pulled. <b>Clear</b> = nothing on their calendar. Tap any day with a marker to see the details. Snow days (forecast snow) are highlighted in
+        ice blue. Always confirm the morning of.
       </p>
 
       {/* ---------- detail sheet ---------- */}
