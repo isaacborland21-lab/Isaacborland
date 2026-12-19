@@ -77,6 +77,33 @@ type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Cre
 
 const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
 
+// Toolbar icons — kept inline so they inherit the link color and stay crisp on mobile.
+function MapIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="m15 5-6-2-6 2.4v14l6-2.4 6 2 6-2.4V2.6L15 5Z" />
+      <path d="M9 3v14.6M15 5v14" />
+    </svg>
+  );
+}
+function LogIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5" y="5" width="14" height="16" rx="2" />
+      <rect x="9" y="3" width="6" height="4" rx="1" />
+      <path d="M9 12h6M9 16h6" />
+    </svg>
+  );
+}
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 11a8 8 0 1 0-.9 4.5" />
+      <path d="M20 4v6h-6" />
+    </svg>
+  );
+}
+
 /** A tappable directions link for a spot: its pin when it has one, otherwise the typed address. */
 function mapsLink(loc: { address: string | null; lat: number | null; lng: number | null }): string {
   const q = loc.lat !== null && loc.lng !== null ? `${loc.lat},${loc.lng}` : loc.address ?? "";
@@ -234,14 +261,17 @@ export default function Dispatch({
               Status
             </button>
           </span>
-          <button type="button" className={g.linkbtn} onClick={() => setMasterOpen(true)} data-testid="dispatch-master-open">
-            🗺 Master map
+          <button type="button" className={`${g.linkbtn} ${s.toolBtn}`} onClick={() => setMasterOpen(true)} data-testid="dispatch-master-open" aria-label="Master map" title="Master map">
+            <MapIcon />
+            <span className={s.toolLabel}>Master map</span>
           </button>
-          <a className={g.linkbtn} href="/api/snow/dispatch/log?format=csv" download data-testid="dispatch-log-download">
-            📋 Plow log
+          <a className={`${g.linkbtn} ${s.toolBtn}`} href="/api/snow/dispatch/log?format=csv" download data-testid="dispatch-log-download" aria-label="Plow log" title="Plow log">
+            <LogIcon />
+            <span className={s.toolLabel}>Plow log</span>
           </a>
-          <button type="button" className={g.linkbtn} onClick={() => void load()} data-testid="dispatch-refresh">
-            Refresh
+          <button type="button" className={`${g.linkbtn} ${s.toolBtn}`} onClick={() => void load()} data-testid="dispatch-refresh" aria-label="Refresh" title="Refresh">
+            <RefreshIcon />
+            <span className={s.toolLabel}>Refresh</span>
           </button>
         </span>
       </div>
@@ -819,6 +849,20 @@ function AssignRoutesStrip({ board, onReload, say }: { board: Board; onReload: (
   const [busy, setBusy] = useState(false);
   const crew = board.crew;
 
+  // Who the whole route is assigned to: the person every spot on it shares. Empty if unassigned or split
+  // across people (so the dropdown shows the assignee's name once a route is handed to someone).
+  const routeAssignee = (routeId: number): string => {
+    const locs = board.locations.filter((l) => l.route_id === routeId);
+    if (locs.length === 0) return "";
+    let who: string | undefined;
+    for (const l of locs) {
+      const v = l.assigned_to ?? "";
+      if (who === undefined) who = v;
+      else if (who !== v) return "";
+    }
+    return who && crew.some((c) => c.id === who) ? who : "";
+  };
+
   async function assignRoute(routeId: number, routeLabel: string, crewId: string) {
     setBusy(true);
     try {
@@ -860,7 +904,7 @@ function AssignRoutesStrip({ board, onReload, say }: { board: Board; onReload: (
             <select
               aria-label={`Assign all of ${r.name}`}
               disabled={busy}
-              value=""
+              value={routeAssignee(r.id)}
               onChange={(e) => {
                 const v = e.target.value;
                 if (v === "__unassign__") void assignRoute(r.id, r.name, "");
