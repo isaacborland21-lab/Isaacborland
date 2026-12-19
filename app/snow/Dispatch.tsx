@@ -810,66 +810,60 @@ function BoardSummary({ board }: { board: Board }) {
 const JSON_H = { "Content-Type": "application/json" };
 
 /**
- * Assign, organised by person: a strip at the top to hand a whole route to someone (or split it), then one
- * block per crew member listing the spots they're on, each with a "move to" picker to pass it to someone else.
- * Spots with no one are grouped under "Unassigned".
+ * Assign, grouped by route: each route is a block with a dropdown to hand the whole route to one person
+ * (which fills in every spot dropdown below it) or split it across the crew, then the route's spots, each
+ * with its own picker to move that one spot to someone else.
  */
 function AssignView({ board, onPatch, onReload, say }: { board: Board; onPatch: (l: DispatchLocation) => void; onReload: () => Promise<void>; say: (m: string) => void }) {
-  const crew = board.crew;
-  const routeName = useMemo(() => new Map(board.routes.map((r) => [r.id, r.name])), [board.routes]);
-
-  const byPerson = new Map<string, { id: string; name: string; locs: DispatchLocation[] }>();
-  const unassigned: DispatchLocation[] = [];
-  for (const l of sortByPosition(board.locations)) {
-    if (l.assigned_to && l.assigned_name) {
-      const p = byPerson.get(l.assigned_to) ?? byPerson.set(l.assigned_to, { id: l.assigned_to, name: l.assigned_name, locs: [] }).get(l.assigned_to)!;
-      p.locs.push(l);
-    } else {
-      unassigned.push(l);
-    }
-  }
-  const people = Array.from(byPerson.values()).sort((a, b) => a.name.localeCompare(b.name));
-
   if (board.routes.length === 0) return <p className={g.empty}>No routes yet. Add them under the Manage tab.</p>;
-
+  const groups = sortByPosition(board.routes).map((r) => ({ route: r, locs: sortByPosition(board.locations.filter((l) => l.route_id === r.id)) }));
   return (
     <div className={s.assignWrap} data-testid="dispatch-assign">
-      <AssignRoutesStrip board={board} onReload={onReload} say={say} />
-      {people.length === 0 && unassigned.length === 0 && <p className={s.pinLine}>No spots yet — add them under the Manage tab.</p>}
-      {people.map((p) => (
-        <PersonAssignBlock key={p.id} title={p.name} locs={p.locs} crew={crew} routeName={routeName} onPatch={onPatch} say={say} />
+      {groups.map(({ route, locs }) => (
+        <AssignRouteBlock key={route.id} route={route} locs={locs} crew={board.crew} onPatch={onPatch} onReload={onReload} say={say} />
       ))}
-      {unassigned.length > 0 && <PersonAssignBlock key="__unassigned__" title="Unassigned" locs={unassigned} crew={crew} routeName={routeName} onPatch={onPatch} say={say} />}
     </div>
   );
 }
 
-/** Top strip: hand a whole route to one person, or split it evenly across the crew. */
-function AssignRoutesStrip({ board, onReload, say }: { board: Board; onReload: () => Promise<void>; say: (m: string) => void }) {
+/** One route: a dropdown to give the whole route to someone (filling every spot dropdown) or split it, then the spots. */
+function AssignRouteBlock({
+  route,
+  locs,
+  crew,
+  onPatch,
+  onReload,
+  say,
+}: {
+  route: DispatchRoute;
+  locs: DispatchLocation[];
+  crew: Crew[];
+  onPatch: (l: DispatchLocation) => void;
+  onReload: () => Promise<void>;
+  say: (m: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
-  const crew = board.crew;
+  const prog = progressOf(locs);
 
-  // Who the whole route is assigned to: the person every spot on it shares. Empty if unassigned or split
-  // across people (so the dropdown shows the assignee's name once a route is handed to someone).
-  const routeAssignee = (routeId: number): string => {
-    const locs = board.locations.filter((l) => l.route_id === routeId);
-    if (locs.length === 0) return "";
-    let who: string | undefined;
-    for (const l of locs) {
-      const v = l.assigned_to ?? "";
-      if (who === undefined) who = v;
-      else if (who !== v) return "";
-    }
-    return who && crew.some((c) => c.id === who) ? who : "";
-  };
+  // The person the whole route is on — the one every spot shares. Empty if unassigned or split, so the
+  // dropdown shows the assignee's name once the route is handed to someone.
+  let common: string | undefined;
+  for (const l of locs) {
+    const v = l.assigned_to ?? "";
+    if (common === undefined) common = v;
+    else if (common !== v) { common = ""; break; }
+  }
+  const assignee = common && crew.some((c) => c.id === common) ? common : "";
 
-  async function assignRoute(routeId: number, routeLabel: string, crewId: string) {
+  async function assignAll(crewId: string) {
     setBusy(true);
     try {
       const c = crew.find((x) => x.id === crewId) ?? null;
-      await apiJson(`/api/snow/dispatch/routes/${routeId}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ assign: crewId || null, assign_name: c?.name ?? null }) });
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ assign: crewId || null, assign_name: c?.name ?? null }) });
+      // Fill in every spot's dropdown on this route right away (the server already set them).
+      locs.forEach((l) => onPatch({ ...l, assigned_to: crewId || null, assigned_name: c?.name ?? null }));
       await onReload();
-      say(crewId ? `${routeLabel} given to ${c?.name ?? "crew"}.` : `${routeLabel} unassigned.`);
+      say(crewId ? `${route.name} given to ${c?.name ?? "crew"}.` : `${route.name} unassigned.`);
     } catch (e) {
       say(errMsg(e));
     } finally {
@@ -877,12 +871,12 @@ function AssignRoutesStrip({ board, onReload, say }: { board: Board; onReload: (
     }
   }
 
-  async function split(routeId: number, routeLabel: string) {
+  async function split() {
     setBusy(true);
     try {
-      await apiJson(`/api/snow/dispatch/routes/${routeId}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ balance: crew }) });
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ balance: crew }) });
       await onReload();
-      say(`${routeLabel} split across ${crew.length} crew.`);
+      say(`${route.name} split across ${crew.length} crew.`);
     } catch (e) {
       say(errMsg(e));
     } finally {
@@ -893,78 +887,51 @@ function AssignRoutesStrip({ board, onReload, say }: { board: Board; onReload: (
   return (
     <div className={s.box}>
       <div className={s.routeTitle}>
-        <h4>Assign whole routes</h4>
+        <h4>{route.name}</h4>
+        <span className={s.progNums}>
+          {prog.done}/{prog.total}
+        </span>
       </div>
       {crew.length === 0 ? (
         <p className={s.pinLine}>No crew have snow access yet.</p>
       ) : (
-        sortByPosition(board.routes).map((r) => (
-          <div key={r.id} className={s.assignRouteRow}>
-            <span className={s.assignRouteName}>{r.name}</span>
-            <select
-              aria-label={`Assign all of ${r.name}`}
-              disabled={busy}
-              value={routeAssignee(r.id)}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v === "__unassign__") void assignRoute(r.id, r.name, "");
-                else if (v) void assignRoute(r.id, r.name, v);
-              }}
-              data-testid="dispatch-assign-route"
-            >
-              <option value="">Give route to…</option>
-              {crew.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-              <option value="__unassign__">— Unassign all —</option>
-            </select>
-            {crew.length > 1 && (
-              <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void split(r.id, r.name)} data-testid="dispatch-split">
-                Split evenly
-              </button>
-            )}
-          </div>
-        ))
+        <div className={s.assignRouteRow}>
+          <select
+            aria-label={`Assign all of ${route.name}`}
+            disabled={busy}
+            value={assignee}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v === "__unassign__") void assignAll("");
+              else if (v) void assignAll(v);
+            }}
+            data-testid="dispatch-assign-route"
+          >
+            <option value="">Give route to…</option>
+            {crew.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+            <option value="__unassign__">— Unassign all —</option>
+          </select>
+          {crew.length > 1 && (
+            <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void split()} data-testid="dispatch-split">
+              Split evenly
+            </button>
+          )}
+        </div>
+      )}
+      {locs.length === 0 ? (
+        <p className={s.pinLine}>No spots yet — add them under the Manage tab.</p>
+      ) : (
+        locs.map((l) => <AssignSpot key={l.id} loc={l} crew={crew} onPatch={onPatch} say={say} />)
       )}
     </div>
   );
 }
 
-/** One person's (or the Unassigned bucket's) spots, each with a picker to move it to someone else. */
-function PersonAssignBlock({
-  title,
-  locs,
-  crew,
-  routeName,
-  onPatch,
-  say,
-}: {
-  title: string;
-  locs: DispatchLocation[];
-  crew: Crew[];
-  routeName: Map<number, string>;
-  onPatch: (l: DispatchLocation) => void;
-  say: (m: string) => void;
-}) {
-  const prog = progressOf(locs);
-  return (
-    <div className={s.box}>
-      <div className={s.routeTitle}>
-        <h4>{title}</h4>
-        <span className={s.progNums}>
-          {prog.done}/{prog.total}
-        </span>
-      </div>
-      {locs.map((l) => (
-        <AssignSpot key={l.id} loc={l} crew={crew} routeLabel={routeName.get(l.route_id) ?? ""} onPatch={onPatch} say={say} />
-      ))}
-    </div>
-  );
-}
-
-function AssignSpot({ loc, crew, routeLabel, onPatch, say }: { loc: DispatchLocation; crew: Crew[]; routeLabel: string; onPatch: (l: DispatchLocation) => void; say: (m: string) => void }) {
+function AssignSpot({ loc, crew, onPatch, say }: { loc: DispatchLocation; crew: Crew[]; onPatch: (l: DispatchLocation) => void; say: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   async function assign(crewId: string) {
     setBusy(true);
@@ -986,7 +953,6 @@ function AssignSpot({ loc, crew, routeLabel, onPatch, say }: { loc: DispatchLoca
     <div className={s.assignSpot} data-testid="dispatch-assign-spot">
       <span className={`${s.stChip} ${statusClass[loc.status]}`}>{STATUS_LABEL[loc.status]}</span>
       <span className={s.locName}>{loc.name}</span>
-      {routeLabel && <span className={s.spotRouteChip}>{routeLabel}</span>}
       <select aria-label={`Move ${loc.name}`} disabled={busy} value={loc.assigned_to ?? ""} onChange={(e) => void assign(e.target.value)} data-testid="dispatch-assign-one">
         <option value="">Unassigned</option>
         {crew.map((c) => (
