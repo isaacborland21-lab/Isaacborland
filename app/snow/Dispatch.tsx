@@ -73,7 +73,7 @@ function TimeChip({ loc, now }: { loc: DispatchLocation; now: number }) {
 // every route with its progress, who has how many, and the controls to import locations and assign them.
 
 type Here = { lat: number; lng: number; acc: number } | null;
-type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; canSetStorm?: boolean; snowType?: SnowType };
+type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; canSetStorm?: boolean; snowType?: SnowType; me?: string };
 
 const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
 
@@ -94,7 +94,7 @@ export default function Dispatch({
 }) {
   const [board, setBoard] = useState<Board | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [view, setView] = useState<"assign" | "manage" | "status">("assign");
+  const [view, setView] = useState<"mine" | "assign" | "manage" | "status">("assign");
   const [resetting, setResetting] = useState(false);
   const [masterOpen, setMasterOpen] = useState(false);
   const [crewTab, setCrewTab] = useState<"work" | "status">("work");
@@ -146,6 +146,14 @@ export default function Dispatch({
   // the owner (or a snow manager, given the switch in Admin) gets the full board; crew always see their list.
   // The server sends `owner: true` for both.
   const owner = board?.owner ?? isOwner;
+
+  // A manager who also works a route (has spots assigned to them) should land on their own route first.
+  const didLand = useRef(false);
+  useEffect(() => {
+    if (didLand.current || !board) return;
+    didLand.current = true;
+    if (board.me && board.locations.some((l) => l.assigned_to === board.me)) setView("mine");
+  }, [board]);
   const locById = useMemo(() => new Map((board?.locations ?? []).map((l) => [l.id, l])), [board]);
   const now = useNow(active);
 
@@ -203,12 +211,21 @@ export default function Dispatch({
     );
   }
 
+  // Spots assigned to the viewer themselves — a delegated manager works these from a "My route" tab.
+  const myLocs = board.me ? board.locations.filter((l) => l.assigned_to === board.me) : [];
+  const myBoard: Board = { ...board, locations: myLocs };
+
   return (
     <div className={s.section} data-testid="dispatch-board">
       <div className={s.sectionHead}>
         <h3>Dispatch board</h3>
         <span className={s.headActions}>
           <span className={s.viewToggle} role="group" aria-label="View">
+            {myLocs.length > 0 && (
+              <button type="button" className={view === "mine" ? s.viewOn : ""} aria-pressed={view === "mine"} onClick={() => setView("mine")} data-testid="dispatch-view-mine">
+                My route
+              </button>
+            )}
             <button type="button" className={view === "assign" ? s.viewOn : ""} aria-pressed={view === "assign"} onClick={() => setView("assign")} data-testid="dispatch-view-assign">
               Assign
             </button>
@@ -237,7 +254,9 @@ export default function Dispatch({
         </button>
       </div>
 
-      {view === "status" ? (
+      {view === "mine" ? (
+        <CrewList board={myBoard} here={here} now={now} onPatch={patchLocation} say={say} toast={toast} onRefresh={load} heading="My route" />
+      ) : view === "status" ? (
         <StatusView active={active} />
       ) : view === "manage" ? (
         <>
