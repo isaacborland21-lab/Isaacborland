@@ -871,19 +871,6 @@ function AssignRouteBlock({
     }
   }
 
-  async function split() {
-    setBusy(true);
-    try {
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ balance: crew }) });
-      await onReload();
-      say(`${route.name} split across ${crew.length} crew.`);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <div className={s.box}>
       <div className={s.routeTitle}>
@@ -915,11 +902,6 @@ function AssignRouteBlock({
             ))}
             <option value="__unassign__">— Unassign all —</option>
           </select>
-          {crew.length > 1 && (
-            <button type="button" className={`${g.btn} ${g.sec}`} disabled={busy} onClick={() => void split()} data-testid="dispatch-split">
-              Split evenly
-            </button>
-          )}
         </div>
       )}
       {locs.length === 0 ? (
@@ -1969,23 +1951,6 @@ function RouteCard({
     }
   }
 
-  async function splitEvenly() {
-    setAssigning(true);
-    try {
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ balance: board.crew }),
-      });
-      await onReload();
-      say(`Split across ${board.crew.length} crew.`);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setAssigning(false);
-    }
-  }
-
   async function addExisting(placeId: number) {
     setImporting(true);
     try {
@@ -2089,11 +2054,6 @@ function RouteCard({
           ))}
           <option value="__unassign__">— Unassign all —</option>
         </select>
-        {board.crew.length > 1 && (
-          <button type="button" className={`${g.btn} ${g.sec}`} disabled={assigning || locs.length === 0} onClick={() => void splitEvenly()} data-testid="dispatch-split">
-            Split evenly
-          </button>
-        )}
       </div>
 
       {expanded && (
