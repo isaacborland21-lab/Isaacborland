@@ -221,11 +221,9 @@ export default function Dispatch({
         <h3>Dispatch board</h3>
         <span className={s.headActions}>
           <span className={s.viewToggle} role="group" aria-label="View">
-            {myLocs.length > 0 && (
-              <button type="button" className={view === "mine" ? s.viewOn : ""} aria-pressed={view === "mine"} onClick={() => setView("mine")} data-testid="dispatch-view-mine">
-                My route
-              </button>
-            )}
+            <button type="button" className={view === "mine" ? s.viewOn : ""} aria-pressed={view === "mine"} onClick={() => setView("mine")} data-testid="dispatch-view-mine">
+              My route
+            </button>
             <button type="button" className={view === "assign" ? s.viewOn : ""} aria-pressed={view === "assign"} onClick={() => setView("assign")} data-testid="dispatch-view-assign">
               Assign
             </button>
