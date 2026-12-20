@@ -603,3 +603,11 @@
   .toolBtn { padding: 9px 11px; border: 1px solid var(--surface-border); border-radius: 10px; }
   .toolLabel { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 }
+
+/* Route crew picker — dropdown + "Add person", with removable chips */
+.routeCrew { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px 0 10px; }
+.assigneeChip { display: inline-flex; align-items: center; gap: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); color: var(--text); border-radius: 999px; padding: 5px 6px 5px 11px; font-size: 13.5px; font-weight: 600; }
+.assigneeX { border: 0; background: none; color: var(--text-dim); font-size: 16px; line-height: 1; cursor: pointer; padding: 0 3px; border-radius: 6px; }
+.assigneeX:hover { color: #ff8a80; }
+.addPersonSel { max-width: 280px; min-height: 40px; }
+.addPersonBtn { align-self: flex-start; }

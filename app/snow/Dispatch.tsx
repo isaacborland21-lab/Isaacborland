@@ -179,7 +179,8 @@ export default function Dispatch({
   useEffect(() => {
     if (didLand.current || !board) return;
     didLand.current = true;
-    if (board.me && board.locations.some((l) => l.assigned_to === board.me)) setView("mine");
+    const myRouteIds = new Set((board.routes ?? []).filter((r) => (r.assignees ?? []).some((a) => a.user_id === board.me)).map((r) => r.id));
+    if (board.me && board.locations.some((l) => l.assigned_to === board.me || myRouteIds.has(l.route_id))) setView("mine");
   }, [board]);
   const locById = useMemo(() => new Map((board?.locations ?? []).map((l) => [l.id, l])), [board]);
   const now = useNow(active);
@@ -239,7 +240,8 @@ export default function Dispatch({
   }
 
   // Spots assigned to the viewer themselves — a delegated manager works these from a "My route" tab.
-  const myLocs = board.me ? board.locations.filter((l) => l.assigned_to === board.me) : [];
+  const myRouteIds = new Set(board.routes.filter((r) => (r.assignees ?? []).some((a) => a.user_id === board.me)).map((r) => r.id));
+  const myLocs = board.me ? board.locations.filter((l) => l.assigned_to === board.me || myRouteIds.has(l.route_id)) : [];
   const myBoard: Board = { ...board, locations: myLocs };
 
   return (
@@ -523,17 +525,19 @@ function NewSpotForm({ board, onReload, say }: { board: Board; onReload: () => P
 }
 
 /** Owner: assign a route to a group of people (toggle each crew member on/off). */
+/** Assign a route to one or more people: a dropdown of crew not yet on it, an "Add person" button below, and
+ *  a removable chip per person already on the route. Everyone on the route sees all of its spots. */
 function RouteAssigneePicker({ route, crew, onReload, say }: { route: DispatchRoute; crew: Crew[]; onReload: () => Promise<void>; say: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const current = new Set((route.assignees ?? []).map((a) => a.user_id));
-  async function toggle(c: Crew) {
-    const next = new Set(current);
-    if (next.has(c.id)) next.delete(c.id);
-    else next.add(c.id);
-    const assignees = crew.filter((x) => next.has(x.id)).map((x) => ({ user_id: x.id, name: x.name }));
+  const [pick, setPick] = useState("");
+  const assignees = route.assignees ?? [];
+  const current = new Set(assignees.map((a) => a.user_id));
+  const available = crew.filter((c) => !current.has(c.id));
+
+  async function save(next: RouteAssignee[]) {
     setBusy(true);
     try {
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ assignees }) });
+      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ assignees: next }) });
       await onReload();
     } catch (e) {
       say(errMsg(e));
@@ -541,17 +545,46 @@ function RouteAssigneePicker({ route, crew, onReload, say }: { route: DispatchRo
       setBusy(false);
     }
   }
-  if (crew.length === 0) return null;
+  async function addPerson() {
+    const c = crew.find((x) => x.id === pick);
+    if (!c || current.has(c.id)) return;
+    setPick("");
+    await save([...assignees, { user_id: c.id, name: c.name }]);
+  }
+
+  if (crew.length === 0) return <p className={s.pinLine}>No crew have snow access yet.</p>;
   return (
-    <div className={s.assignRow}>
-      <span className={g.lbl}>Route crew (everyone assigned to the whole route)</span>
-      <div className={s.crewPick} data-testid="dispatch-route-crew">
-        {crew.map((c) => (
-          <button key={c.id} type="button" className={`${s.crewChip} ${current.has(c.id) ? s.crewChipOn : ""}`} aria-pressed={current.has(c.id)} disabled={busy} onClick={() => void toggle(c)}>
+    <div className={s.routeCrew}>
+      {assignees.length > 0 && (
+        <div className={s.crewPick} data-testid="dispatch-route-crew">
+          {assignees.map((a) => (
+            <span key={a.user_id} className={s.assigneeChip}>
+              {a.name ?? "crew"}
+              <button type="button" className={s.assigneeX} aria-label={`Remove ${a.name ?? "person"} from ${route.name}`} disabled={busy} onClick={() => void save(assignees.filter((x) => x.user_id !== a.user_id))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <select
+        className={s.addPersonSel}
+        value={pick}
+        disabled={busy || available.length === 0}
+        onChange={(e) => setPick(e.target.value)}
+        aria-label={`Add a person to ${route.name}`}
+        data-testid="dispatch-route-addperson"
+      >
+        <option value="">{available.length === 0 ? "Everyone's on this route" : "Add a person…"}</option>
+        {available.map((c) => (
+          <option key={c.id} value={c.id}>
             {c.name}
-          </button>
+          </option>
         ))}
-      </div>
+      </select>
+      <button type="button" className={`${g.btn} ${g.sec} ${s.addPersonBtn}`} disabled={busy || !pick} onClick={() => void addPerson()} data-testid="dispatch-route-addbtn">
+        Add person
+      </button>
     </div>
   );
 }
@@ -842,34 +875,7 @@ function AssignRouteBlock({
   onReload: () => Promise<void>;
   say: (m: string) => void;
 }) {
-  const [busy, setBusy] = useState(false);
   const prog = progressOf(locs);
-
-  // The person the whole route is on — the one every spot shares. Empty if unassigned or split, so the
-  // dropdown shows the assignee's name once the route is handed to someone.
-  let common: string | undefined;
-  for (const l of locs) {
-    const v = l.assigned_to ?? "";
-    if (common === undefined) common = v;
-    else if (common !== v) { common = ""; break; }
-  }
-  const assignee = common && crew.some((c) => c.id === common) ? common : "";
-
-  async function assignAll(crewId: string) {
-    setBusy(true);
-    try {
-      const c = crew.find((x) => x.id === crewId) ?? null;
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "PUT", headers: JSON_H, body: JSON.stringify({ assign: crewId || null, assign_name: c?.name ?? null }) });
-      // Fill in every spot's dropdown on this route right away (the server already set them).
-      locs.forEach((l) => onPatch({ ...l, assigned_to: crewId || null, assigned_name: c?.name ?? null }));
-      await onReload();
-      say(crewId ? `${route.name} given to ${c?.name ?? "crew"}.` : `${route.name} unassigned.`);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <div className={s.box}>
@@ -879,31 +885,7 @@ function AssignRouteBlock({
           {prog.done}/{prog.total}
         </span>
       </div>
-      {crew.length === 0 ? (
-        <p className={s.pinLine}>No crew have snow access yet.</p>
-      ) : (
-        <div className={s.assignRouteRow}>
-          <select
-            aria-label={`Assign all of ${route.name}`}
-            disabled={busy}
-            value={assignee}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === "__unassign__") void assignAll("");
-              else if (v) void assignAll(v);
-            }}
-            data-testid="dispatch-assign-route"
-          >
-            <option value="">Give route to…</option>
-            {crew.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-            <option value="__unassign__">— Unassign all —</option>
-          </select>
-        </div>
-      )}
+      <RouteAssigneePicker route={route} crew={crew} onReload={onReload} say={say} />
       {locs.length === 0 ? (
         <p className={s.pinLine}>No spots yet — add them under the Manage tab.</p>
       ) : (
@@ -1927,29 +1909,10 @@ function RouteCard({
   const [expanded, setExpanded] = useState(false);
   const [paste, setPaste] = useState("");
   const [importing, setImporting] = useState(false);
-  const [assigning, setAssigning] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const locs = useMemo(() => sortByPosition(board.locations.filter((l) => l.route_id === route.id)), [board.locations, route.id]);
   const prog = progressOf(locs);
   const routeTotal = totalDoneMs(locs);
-
-  async function assignAll(crewId: string) {
-    setAssigning(true);
-    try {
-      const c = board.crew.find((x) => x.id === crewId) ?? null;
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assign: crewId || null, assign_name: c?.name ?? null }),
-      });
-      await onReload();
-      say(crewId ? `Route given to ${c?.name ?? "crew"}.` : "Route unassigned.");
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setAssigning(false);
-    }
-  }
 
   async function addExisting(placeId: number) {
     setImporting(true);
@@ -2028,33 +1991,6 @@ function RouteCard({
           ⏱ {fmtDuration(routeTotal)} of plowing logged on this route
         </p>
       )}
-
-      <RouteAssigneePicker route={route} crew={board.crew} onReload={onReload} say={say} />
-
-      <div className={s.assignRow}>
-        <label className={g.lbl} htmlFor={`disp-assign-${route.id}`}>
-          Pin whole route to one person
-        </label>
-        <select
-          id={`disp-assign-${route.id}`}
-          disabled={assigning || locs.length === 0}
-          value=""
-          onChange={(e) => {
-            const v = e.target.value;
-            if (v === "__unassign__") void assignAll("");
-            else if (v) void assignAll(v);
-          }}
-          data-testid="dispatch-assign-all"
-        >
-          <option value="">Choose crew…</option>
-          {board.crew.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-          <option value="__unassign__">— Unassign all —</option>
-        </select>
-      </div>
 
       {expanded && (
         <div className={s.locList}>
