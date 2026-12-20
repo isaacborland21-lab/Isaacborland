@@ -140,6 +140,9 @@ type AdminUser = {
   createdAt?: number;
   owner: boolean;
   tabAdmin: Partial<Record<EditableTab | "invoice" | "snowStorm" | "snowManage", boolean>>;
+  // Account linking: a secondary account points at its main account; the main account lists its secondaries.
+  linkedTo?: string | null;
+  linkedAccounts?: string[];
 };
 
 // What the Admin tab's "View as" selector lets the owner preview: either a
@@ -409,6 +412,126 @@ const permissionLabel: Record<(typeof permissionKeys)[number], string> = {
   snowManage: "assign & manage snow spots",
 };
 
+// Combine two sign-ins into one account. The main account keeps its identity; the other one is
+// "linked" to it, shares its permissions (kept in sync automatically) and uses its dashboard calendar and
+// reminders. Reversible any time with Unlink.
+function AccountLinker({
+  users,
+  busy,
+  onLink,
+  onUnlink,
+}: {
+  users: AdminUser[];
+  busy: boolean;
+  onLink: (primaryId: string, secondaryId: string) => Promise<boolean>;
+  onUnlink: (id: string) => void;
+}) {
+  const [primaryId, setPrimaryId] = useState("");
+  const [secondaryId, setSecondaryId] = useState("");
+  const nameOf = (u: AdminUser) => (u.firstName ? `${u.firstName} (${u.email})` : u.email);
+  const primaries = users.filter((u) => !u.linkedTo);
+  const secondaries = users.filter(
+    (u) => !u.owner && !u.linkedTo && !(u.linkedAccounts && u.linkedAccounts.length > 0) && u.id !== primaryId
+  );
+  const groups = users.filter((u) => u.linkedAccounts && u.linkedAccounts.length > 0);
+
+  async function submit() {
+    const p = users.find((u) => u.id === primaryId);
+    const s = users.find((u) => u.id === secondaryId);
+    if (!p || !s) return;
+    if (
+      !window.confirm(
+        `Combine ${nameOf(s)} into ${nameOf(p)}?\n\nBoth sign-ins will get the same access, and ${s.firstName || s.email} will use ${p.firstName || p.email}'s dashboard calendar and reminders. You can unlink them again later.`
+      )
+    )
+      return;
+    if (await onLink(p.id, s.id)) {
+      setPrimaryId("");
+      setSecondaryId("");
+    }
+  }
+
+  return (
+    <div style={{ borderTop: "1px solid var(--surface-border)", paddingTop: 16, marginBottom: 20 }}>
+      <p style={{ fontFamily: mono, fontSize: 11, color: "var(--accent)", textTransform: "uppercase", letterSpacing: "0.06em", margin: "0 0 6px 0" }}>
+        Combine accounts
+      </p>
+      <p style={{ fontFamily: sans, fontSize: 12, color: "var(--text-dim)", margin: "0 0 12px 0", maxWidth: 520 }}>
+        Pick the main account, then the account to fold into it. Either sign-in then acts as one account: same tabs and switches
+        (changing one changes both), and the dashboard calendar and reminders come from the main account.
+      </p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <select
+          aria-label="Main account"
+          value={primaryId}
+          onChange={(e) => {
+            setPrimaryId(e.target.value);
+            if (e.target.value === secondaryId) setSecondaryId("");
+          }}
+          style={{ ...inputStyle, width: "auto", minWidth: 220 }}
+        >
+          <option value="">Main account…</option>
+          {primaries.map((u) => (
+            <option key={u.id} value={u.id}>
+              {nameOf(u)}
+              {u.owner ? " — owner" : ""}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Account to fold in"
+          value={secondaryId}
+          onChange={(e) => setSecondaryId(e.target.value)}
+          style={{ ...inputStyle, width: "auto", minWidth: 220 }}
+        >
+          <option value="">Fold in this account…</option>
+          {secondaries.map((u) => (
+            <option key={u.id} value={u.id}>
+              {nameOf(u)}
+            </option>
+          ))}
+        </select>
+        <button
+          onClick={submit}
+          disabled={busy || !primaryId || !secondaryId}
+          style={{ ...cancelButtonStyle, color: "var(--accent)" }}
+        >
+          Combine
+        </button>
+      </div>
+      {groups.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
+          {groups.map((p) => (
+            <div key={p.id} style={{ fontFamily: sans, fontSize: 13 }}>
+              <span>{nameOf(p)}</span>
+              <span style={{ fontFamily: mono, fontSize: 11, color: "var(--text-dim)" }}> — main account, combined with:</span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, paddingLeft: 14 }}>
+                {users
+                  .filter((x) => x.linkedTo === p.id)
+                  .map((s) => (
+                    <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <span style={{ color: "var(--text-dim)" }}>{nameOf(s)}</span>
+                      <button
+                        onClick={() => {
+                          if (window.confirm(`Unlink ${nameOf(s)}? It goes back to being its own account and stops using ${nameOf(p)}'s calendar and reminders.`))
+                            onUnlink(s.id);
+                        }}
+                        disabled={busy}
+                        style={{ ...editButtonStyle, color: "var(--text-dim)" }}
+                      >
+                        Unlink
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AdminTab({
   preview,
   onPreview,
@@ -474,6 +597,57 @@ function AdminTab({
         throw new Error(e.error || "Failed to update the role.");
       }
       setUsers((prev) => (prev ? prev.map((u) => (u.id === userId ? { ...u, tabAdmin: applyRole(u.tabAdmin, role) } : u)) : prev));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function reloadUsers() {
+    const res = await fetch("/api/admin/users");
+    if (!res.ok) throw new Error("Failed to reload users.");
+    const d = await res.json();
+    setUsers(d.users);
+  }
+
+  async function linkAccounts(primaryId: string, secondaryId: string): Promise<boolean> {
+    setPending("link");
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/link", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "link", primaryId, secondaryId }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.error || "Failed to combine the accounts.");
+      }
+      await reloadUsers();
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function unlinkAccount(accountId: string) {
+    setPending("link");
+    setError(null);
+    try {
+      const res = await fetch("/api/admin/link", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "unlink", accountId }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.error || "Failed to unlink the account.");
+      }
+      await reloadUsers();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -630,6 +804,8 @@ function AdminTab({
         );
       })()}
 
+      <AccountLinker users={users} busy={pending === "link"} onLink={linkAccounts} onUnlink={unlinkAccount} />
+
       <p style={{ fontFamily: sans, fontSize: 13, color: "var(--text-dim)", margin: "0 0 16px 0", borderTop: "1px solid var(--surface-border)", paddingTop: 16 }}>
         Pick a role to set a person&apos;s job access in one step, or tick individual tabs to fine-tune. A role only changes Graffiti, Work orders, Lawn care, Other jobs, Snow, Sidewalks and Invoice; their other tabs stay as they are.
       </p>
@@ -638,7 +814,11 @@ function AdminTab({
           <div key={u.id} style={{ borderTop: "1px solid var(--surface-border)", paddingTop: 12 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8, flexWrap: "wrap", gap: 4 }}>
               <span style={{ fontFamily: sans, fontSize: 14 }}>{u.firstName || u.email}</span>
-              <span style={{ fontFamily: mono, fontSize: 11, color: "var(--text-dim)" }}>{u.email}</span>
+              <span style={{ fontFamily: mono, fontSize: 11, color: "var(--text-dim)" }}>
+                {u.email}
+                {u.linkedTo ? ` · combined into ${users.find((x) => x.id === u.linkedTo)?.email ?? "main account"}` : ""}
+                {u.linkedAccounts && u.linkedAccounts.length > 0 ? ` · main account (${u.linkedAccounts.length} combined)` : ""}
+              </span>
             </div>
             {u.owner ? (
               <p style={{ fontFamily: mono, fontSize: 11, color: "var(--accent)", margin: 0 }}>Owner — full access</p>
@@ -1383,3 +1563,5 @@ export default function HomePage() {
     </>
   );
 }
+
+successfully downloaded text file (SHA: 3f437ff013ce83bbc471dbcf4da9cc76b406c454)
