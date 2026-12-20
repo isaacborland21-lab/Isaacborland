@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { currentUser } from "@/lib/currentUser";
 import { canEditTab } from "@/lib/supabaseAdmin";
+import { dataOwner } from "@/lib/accountLinks";
 import { fetchReminders } from "@/lib/caldav";
 
 // Room dashboard reminders feed.
@@ -9,9 +10,10 @@ import { fetchReminders } from "@/lib/caldav";
 // Per-account, same as /api/calendar: each signed-in user's dashboard
 // shows only their own Apple Reminders, read with their own Apple ID +
 // app-specific password (see /api/reminders/settings and the
-// "Reminders" button on the dashboard page). Completed and cancelled
-// items are filtered out here; everything else is sorted soonest-due
-// first, with no-due-date items last.
+// "Reminders" button on the dashboard page). For a combined account
+// (see lib/accountLinks.ts) the main account's login is used. Completed
+// and cancelled items are filtered out here; everything else is sorted
+// soonest-due first, with no-due-date items last.
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +37,7 @@ export async function GET() {
   let meta: PrivateMetadata = {};
   try {
     const client = await clerkClient();
-    const user = await client.users.getUser(userId);
+    const user = await dataOwner(client, userId);
     meta = (user.privateMetadata ?? {}) as PrivateMetadata;
   } catch {
     // Treat a failure to load the account the same as "nothing configured"

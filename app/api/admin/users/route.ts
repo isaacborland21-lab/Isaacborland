@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
-import { PublicMetadata } from "@/lib/supabaseAdmin";
+import { LinkedMetadata } from "@/lib/accountLinks";
 
 // Lists every signed-up user and their current per-tab permissions.
 // Owner-only: this is how admin rights get handed out in the first place.
@@ -12,7 +12,7 @@ export async function GET() {
 
   const client = await clerkClient();
   const me = await client.users.getUser(userId);
-  const myMetadata = me.publicMetadata as PublicMetadata;
+  const myMetadata = me.publicMetadata as LinkedMetadata;
 
   if (myMetadata.owner !== true) {
     return NextResponse.json({ error: "Owner only." }, { status: 403 });
@@ -29,7 +29,7 @@ export async function GET() {
     if (page.data.length < PAGE) break;
   }
   const users = all.map((u) => {
-    const metadata = u.publicMetadata as PublicMetadata;
+    const metadata = u.publicMetadata as LinkedMetadata;
     const primaryEmail =
       u.emailAddresses.find((e) => e.id === u.primaryEmailAddressId)?.emailAddress ??
       u.emailAddresses[0]?.emailAddress ??
@@ -41,6 +41,8 @@ export async function GET() {
       createdAt: u.createdAt,
       owner: metadata.owner === true,
       tabAdmin: metadata.tabAdmin ?? {},
+      linkedTo: metadata.linkedTo ?? null,
+      linkedAccounts: metadata.linkedAccounts ?? [],
     };
   });
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { currentUser } from "@/lib/currentUser";
 import { canEditTab } from "@/lib/supabaseAdmin";
+import { dataOwner } from "@/lib/accountLinks";
 
 // Lets a signed-in user manage their own dashboard calendar link(s).
 // Stored in that user's Clerk privateMetadata — unlike publicMetadata
@@ -10,7 +11,8 @@ import { canEditTab } from "@/lib/supabaseAdmin";
 // never reaches any browser except through this route's own response to
 // its owner. Same comma-separated "Label=url,Label2=url2" format the old
 // site-wide ICLOUD_CALENDAR_URLS env var used; see /api/calendar for where
-// it's read back.
+// it's read back. For a combined account (see lib/accountLinks.ts) it's
+// stored on, and read from, the main account.
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +32,7 @@ export async function GET() {
     return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   }
   const client = await clerkClient();
-  const user = await client.users.getUser(userId);
+  const user = await dataOwner(client, userId);
   const meta = (user.privateMetadata ?? {}) as PrivateMetadata;
   return NextResponse.json({ calendarUrls: meta.calendarUrls ?? "" });
 }
@@ -57,16 +59,18 @@ export async function PUT(request: Request) {
   }
 
   const client = await clerkClient();
+  let ownerId: string;
   let meta: PrivateMetadata;
   try {
-    const user = await client.users.getUser(userId);
+    const user = await dataOwner(client, userId);
+    ownerId = user.id;
     meta = (user.privateMetadata ?? {}) as PrivateMetadata;
   } catch {
     return NextResponse.json({ error: "Couldn't load your account." }, { status: 500 });
   }
 
   try {
-    await client.users.updateUserMetadata(userId, {
+    await client.users.updateUserMetadata(ownerId, {
       privateMetadata: { ...meta, calendarUrls: value },
     });
   } catch {

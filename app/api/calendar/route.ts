@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { currentUser } from "@/lib/currentUser";
 import { canEditTab } from "@/lib/supabaseAdmin";
+import { dataOwner } from "@/lib/accountLinks";
 import { eventsBetween, CalendarEvent } from "@/lib/ical";
 
 // Room dashboard calendar feed.
@@ -12,7 +13,8 @@ import { eventsBetween, CalendarEvent } from "@/lib/ical";
 // on the dashboard page). privateMetadata never reaches the browser as
 // part of the Clerk user object, so this stays server-side the same way
 // the old site-wide env var did; it's just scoped per user now instead of
-// shared across everyone who happens to be signed in.
+// shared across everyone who happens to be signed in. For a combined
+// account (see lib/accountLinks.ts) the main account's link is used.
 //
 // Expands recurring events and returns everything from a few hours ago
 // through the next 8 days, sorted.
@@ -55,7 +57,7 @@ export async function GET() {
   let raw = "";
   try {
     const client = await clerkClient();
-    const user = await client.users.getUser(userId);
+    const user = await dataOwner(client, userId);
     raw = (user.privateMetadata as { calendarUrls?: string } | null)?.calendarUrls || "";
   } catch {
     // Treat a failure to load the account the same as "nothing configured"

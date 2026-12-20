@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { currentUser } from "@/lib/currentUser";
 import { canEditTab } from "@/lib/supabaseAdmin";
+import { dataOwner } from "@/lib/accountLinks";
 
 // Lets a signed-in user manage their own Apple Reminders credentials.
 //
@@ -13,7 +14,9 @@ import { canEditTab } from "@/lib/supabaseAdmin";
 // same as the calendar links in /api/calendar/settings, and never reach
 // any browser except through this route's own response to its owner —
 // and even then, the password itself is never sent back down once it's
-// been saved; GET only reports whether one is on file.
+// been saved; GET only reports whether one is on file. For a combined
+// account (see lib/accountLinks.ts) it's stored on, and read from, the
+// main account.
 
 export const dynamic = "force-dynamic";
 
@@ -35,7 +38,7 @@ export async function GET() {
     return NextResponse.json({ error: "Not permitted." }, { status: 403 });
   }
   const client = await clerkClient();
-  const user = await client.users.getUser(userId);
+  const user = await dataOwner(client, userId);
   const meta = (user.privateMetadata ?? {}) as PrivateMetadata;
   return NextResponse.json({
     appleId: meta.remindersAppleId ?? "",
@@ -68,9 +71,11 @@ export async function PUT(request: Request) {
   }
 
   const client = await clerkClient();
+  let ownerId: string;
   let meta: PrivateMetadata;
   try {
-    const user = await client.users.getUser(userId);
+    const user = await dataOwner(client, userId);
+    ownerId = user.id;
     meta = (user.privateMetadata ?? {}) as PrivateMetadata;
   } catch {
     return NextResponse.json({ error: "Couldn't load your account." }, { status: 500 });
@@ -89,7 +94,7 @@ export async function PUT(request: Request) {
   }
 
   try {
-    await client.users.updateUserMetadata(userId, { privateMetadata: next });
+    await client.users.updateUserMetadata(ownerId, { privateMetadata: next });
   } catch {
     return NextResponse.json({ error: "Failed to save." }, { status: 500 });
   }

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
 import { isValidPermission, PublicMetadata } from "@/lib/supabaseAdmin";
+import { setTabAdminForGroup } from "@/lib/accountLinks";
 
 // Grants or revokes one user's edit rights for one tab. Owner-only.
+// If the user is part of a combined account, every account in the group gets the same change.
 export async function PUT(request: Request) {
   const { userId } = auth();
   if (!userId) {
@@ -40,9 +42,7 @@ export async function PUT(request: Request) {
   const nextTabAdmin = { ...(currentMetadata.tabAdmin ?? {}), [tab]: allowed };
 
   try {
-    await client.users.updateUserMetadata(targetUserId, {
-      publicMetadata: { ...currentMetadata, tabAdmin: nextTabAdmin },
-    });
+    await setTabAdminForGroup(client, targetUserId, nextTabAdmin);
   } catch {
     return NextResponse.json({ error: "Failed to update permissions." }, { status: 500 });
   }
