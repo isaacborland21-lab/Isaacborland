@@ -49,6 +49,8 @@
 .yes { color: #ff8a80; font-weight: 700; }
 
 .times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* without this, a phone's time picker can push the second box off the right edge */
+.times > div { min-width: 0; }
 
 @media print {
   .noPrint { display: none !important; }

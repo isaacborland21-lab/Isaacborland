@@ -103,6 +103,9 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
   const [openId, setOpenId] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
+  // Bumped on every save or delete here. A background refresh that started before one is thrown away, so a slow
+  // poll can't bring back the old copy (a property you just tapped Done on popping back up as On site).
+  const changeSeq = useRef(0);
 
   const toast = useCallback<Toast>((msg) => {
     setToastMsg(msg);
@@ -113,8 +116,10 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
 
   const load = useCallback(
     async (quiet = false) => {
+      const seq = changeSeq.current;
       try {
         const data = await apiJson<{ rows: Sidewalk[]; truncated: boolean; canReport: boolean; tz: string }>("/api/sidewalks");
+        if (seq !== changeSeq.current) return; // something was saved meanwhile; the next refresh brings it
         setRows(data.rows);
         setTruncated(data.truncated === true);
         setCanReport(data.canReport === true);
@@ -144,6 +149,7 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
   }, [load]);
 
   const upsert = useCallback((r: Sidewalk) => {
+    changeSeq.current += 1;
     setRows((prev) => (prev.some((x) => x.id === r.id) ? prev.map((x) => (x.id === r.id ? r : x)) : [r, ...prev]));
   }, []);
 
@@ -219,7 +225,10 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
           toast={toast}
           onClose={() => setOpenId(null)}
           onSaved={upsert}
-          onDeleted={(id) => setRows((prev) => prev.filter((x) => x.id !== id))}
+          onDeleted={(id) => {
+            changeSeq.current += 1;
+            setRows((prev) => prev.filter((x) => x.id !== id));
+          }}
         />
       )}
 
@@ -501,11 +510,14 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
     const cur = periodOf(today);
     const p: Period | null = range === "this" ? cur : range === "last" ? shiftPeriod(cur, -1) : null;
     const s = q.trim().toLowerCase();
-    return rows.filter(
-      (r) =>
-        (!p || inPeriod(r.work_date, p)) &&
-        (!s || `${r.address} ${r.notes ?? ""} ${r.created_by_name ?? ""} ${r.done_by_name ?? ""}`.toLowerCase().includes(s)),
-    );
+    return rows
+      .filter(
+        (r) =>
+          (!p || inPeriod(r.work_date, p)) &&
+          (!s || `${r.address} ${r.notes ?? ""} ${r.created_by_name ?? ""} ${r.done_by_name ?? ""}`.toLowerCase().includes(s)),
+      )
+      // newest first, also for a property just typed in with an earlier date (it used to land on top)
+      .sort((a, b) => b.work_date.localeCompare(a.work_date) || (b.arrived_at ?? "").localeCompare(a.arrived_at ?? "") || b.id - a.id);
   }, [rows, range, q, today]);
 
   return (
@@ -601,8 +613,12 @@ function EditSheet({
   }
 
   function save() {
-    const body: Record<string, string> = { address, work_date: day, arrived, notes, sqft, asked_to_leave: asked };
-    if (done) body.left = left;
+    const body: Record<string, string> = { address, notes, sqft, asked_to_leave: asked };
+    // Only send the date and times when they changed. Sending them unchanged rebuilt both times from the
+    // minute shown, which dropped the seconds and could shift "minutes on site" by one on a notes-only edit.
+    if (day !== row.work_date) body.work_date = day;
+    if (arrived !== clockOf(row.arrived_at, tz)) body.arrived = arrived;
+    if (done && left !== clockOf(row.left_at, tz)) body.left = left;
     void send(body, "Saved");
   }
 
@@ -692,7 +708,7 @@ function EditSheet({
             className={`${styles.btn} ${styles.block}`}
             style={{ marginTop: 10 }}
             disabled={busy}
-            onClick={() => void send({ act: "finish", sqft, asked_to_leave: asked, notes }, "Done")}
+            onClick={() => void send({ act: "finish", address, sqft, asked_to_leave: asked, notes }, "Done")}
           >
             Mark done (time left = now)
           </button>
@@ -716,16 +732,24 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
   const [period, setPeriod] = useState<Period>(() => periodOf(todayIn(tz)));
   const [rows, setRows] = useState<Sidewalk[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
+    // Clear the old period first. Before, the last period's rows stayed on screen (and in the CSV) under the new
+    // period's name while it loaded, or for good if the load failed.
+    setRows(null);
+    setLoadErr(null);
     setLoading(true);
     apiJson<{ rows: Sidewalk[] }>(`/api/sidewalks?from=${period.from}&to=${period.to}`)
       .then((d) => {
         if (live) setRows(d.rows);
       })
       .catch((e) => {
-        if (live) toast(errMsg(e));
+        if (live) {
+          setLoadErr(errMsg(e));
+          toast(errMsg(e));
+        }
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -789,7 +813,9 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
         </div>
       )}
 
-      {loading && rows === null ? (
+      {loadErr && rows === null ? (
+        <div className={styles.empty}>Couldn&apos;t load this period: {loadErr}</div>
+      ) : loading || rows === null ? (
         <div className={styles.empty}>Loading…</div>
       ) : done.length === 0 ? (
         <div className={styles.empty}>No finished properties in this period.</div>
@@ -835,10 +861,10 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
       )}
 
       <div className={`${styles.row} ${extra.noPrint}`} style={{ marginTop: 12 }}>
-        <button type="button" className={styles.btn} disabled={done.length === 0} onClick={download} data-testid="download-csv">
+        <button type="button" className={styles.btn} disabled={rows === null || loading || done.length === 0} onClick={download} data-testid="download-csv">
           Download CSV
         </button>
-        <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={done.length === 0} onClick={() => window.print()}>
+        <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={rows === null || loading || done.length === 0} onClick={() => window.print()}>
           Print / PDF
         </button>
       </div>

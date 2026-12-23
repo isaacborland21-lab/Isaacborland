@@ -443,7 +443,9 @@ function csvCell(v: string | number | null | undefined): string {
 
 function clock12(isoStr: string | null, tz: string): string {
   if (!isoStr) return "";
-  return new Date(isoStr).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+  // Some browsers (Safari, newer Chrome) put a narrow no-break space before AM/PM. Excel reads that as garbage
+  // ("8:30â€¯AM") when it opens the CSV, so use a plain space.
+  return new Date(isoStr).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).replace(/[\u00a0\u202f]/g, " ");
 }
 
 /** The same columns as the old Google Form's response sheet, plus minutes on site and who did it. */
@@ -479,6 +481,6 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
     );
   }
   const t = totals(done);
-  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} properties`, ""].map(csvCell).join(","));
+  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} ${t.properties === 1 ? "property" : "properties"}`, ""].map(csvCell).join(","));
   return lines.join("\r\n") + "\r\n";
 }
