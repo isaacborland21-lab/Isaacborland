@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
 import { StatusAction, applyStatus, cleanAddress, cleanLocName, cleanNotes, cleanPin, cleanSnowTypes } from "@/lib/snowDispatch";
 import { LOC_COLS, dbError, loadPlaces, loadRouteNames, loadSnowType, logDispatch, noStore, requireDispatch, toLocation, withPlace } from "@/lib/snowDispatchServer";
+import { recordPush } from "@/lib/snowInvoiceServer";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +64,8 @@ export async function PUT(request: Request, { params }: Ctx) {
     const action = body.action as StatusAction;
     const [routeNames, snowType] = await Promise.all([loadRouteNames(db, [after.route_id]), loadSnowType(db)]);
     await logDispatch(db, [{ action, spot: action === "start" || action === "finish" ? after : location, routeName: routeNames.get(after.route_id) ?? null }], who, snowType);
+    // snow invoicing: a Finish adds a billing line for this push, a Reopen takes it back (never blocks the tap)
+    await recordPush(db, action, location, after, routeNames.get(after.route_id) ?? null, snowType);
     return NextResponse.json({ location: after }, { headers: noStore });
   }
 

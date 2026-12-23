@@ -74,6 +74,11 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
               Crew &amp; weather
             </button>
           </div>
+          {isOwner && (
+            <a className={g.linkbtn} href="/snow/invoice" data-testid="snow-invoicing-link" style={{ textDecoration: "none" }}>
+              Invoicing
+            </a>
+          )}
           {view === "dispatch" && (
             <span className={`${s.gps} ${gpsChip.cls}`} data-testid="snow-gps">
               {gpsChip.text}

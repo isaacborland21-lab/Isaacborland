@@ -1,0 +1,226 @@
+// Pure logic for snow invoicing (no database, no Next.js), shared by the API and the invoicing page.
+//
+// Every finished snow push becomes a billing line. Which client it goes to is worked out live, so you can
+// assign or change clients after the snow has been pushed and this month's lines follow:
+//   1. a client picked by hand on that one line, else
+//   2. the spot's client (set on the place, so a spot on two routes bills one way; one route can hold spots
+//      for several clients), else
+//   3. nobody yet ("No client yet" on the page).
+// The amount works the same way: a fixed amount typed on the line, else the spot's per-push price, else the
+// client's rate (per push, or per hour with a minimum and rounding). Once a line is on a sent invoice, its
+// client and amount are frozen and it can't be changed until that invoice is undone.
+
+export const BILL_MODES = ["per_push", "hourly"] as const;
+export type BillMode = (typeof BILL_MODES)[number];
+export const BILL_MODE_LABEL: Record<BillMode, string> = { per_push: "Per push", hourly: "Per hour" };
+export const isBillMode = (v: unknown): v is BillMode => typeof v === "string" && (BILL_MODES as readonly string[]).includes(v);
+export const ROUND_CHOICES = [1, 5, 10, 15, 30, 60];
+export const MAX_CLIENTS = 50;
+export const NO_CLIENT = "none" as const;
+
+export type SnowClient = {
+  id: number;
+  name: string;
+  bill_to: string | null;
+  bill_mode: BillMode;
+  rate_cents: number;
+  min_minutes: number;
+  round_to: number;
+  notes: string | null;
+  active: boolean;
+  position: number;
+};
+
+/** One line as stored (snow_billing_lines). */
+export type BillingLineRow = {
+  id: number;
+  source: "push" | "manual";
+  location_id: number | null;
+  place_id: number | null;
+  route_id: number | null;
+  route_name: string | null;
+  place_name: string | null;
+  address: string | null;
+  snow_type: string | null;
+  started_at: string | null;
+  done_at: string;
+  done_by_name: string | null;
+  description: string | null;
+  client_id: number | null;
+  amount_cents: number | null;
+  excluded: boolean;
+  invoice_id: number | null;
+  billed_cents: number | null;
+  billed_client_id: number | null;
+};
+
+/** Where each spot bills to right now, and its own per-push price. */
+export type Assignments = {
+  placeClient: Map<number, number | null>;
+  placePrice: Map<number, number | null>;
+};
+
+/** A line with its client and amount worked out. */
+export type PricedLine = BillingLineRow & {
+  /** the client it bills to (frozen once invoiced); null = no client yet */
+  bill_client_id: number | null;
+  /** where that client came from, for the page */
+  client_from: "line" | "spot" | "invoice" | null;
+  minutes: number | null;
+  billed_minutes: number | null;
+  min_applied: boolean;
+  cents: number;
+  /** why the amount may be wrong (no rate, no start time ...) */
+  warn: string | null;
+};
+
+export function pushMinutes(started: string | null, done: string): number | null {
+  if (!started) return null;
+  const m = Math.round((Date.parse(done) - Date.parse(started)) / 60000);
+  return Number.isFinite(m) && m >= 0 && m <= 1440 ? m : null;
+}
+
+/** Billed minutes for hourly work: at least the minimum, then rounded UP to the nearest `round` minutes. */
+export function billedMinutes(actual: number | null, minMin: number, round: number): { billed: number; minApplied: boolean } {
+  const base = actual ?? 0;
+  const atLeast = Math.max(base, minMin);
+  const r = Math.max(1, round);
+  const billed = Math.ceil(atLeast / r) * r;
+  return { billed, minApplied: minMin > 0 && base < minMin };
+}
+
+export function priceLine(line: BillingLineRow, a: Assignments, clients: Map<number, SnowClient>): PricedLine {
+  const minutes = pushMinutes(line.started_at, line.done_at);
+  if (line.invoice_id !== null) {
+    return {
+      ...line,
+      bill_client_id: line.billed_client_id,
+      client_from: "invoice",
+      minutes,
+      billed_minutes: null,
+      min_applied: false,
+      cents: line.billed_cents ?? 0,
+      warn: null,
+    };
+  }
+  let clientId: number | null = null;
+  let from: PricedLine["client_from"] = null;
+  if (line.client_id !== null && clients.has(line.client_id)) {
+    clientId = line.client_id;
+    from = "line";
+  } else if (line.place_id !== null && (a.placeClient.get(line.place_id) ?? null) !== null && clients.has(a.placeClient.get(line.place_id)!)) {
+    clientId = a.placeClient.get(line.place_id)!;
+    from = "spot";
+  }
+  const client = clientId !== null ? clients.get(clientId)! : null;
+
+  let cents = 0;
+  let billed: number | null = null;
+  let minApplied = false;
+  let warn: string | null = null;
+  const spotPrice = line.place_id !== null ? a.placePrice.get(line.place_id) ?? null : null;
+  if (line.excluded) {
+    cents = 0;
+  } else if (line.amount_cents !== null) {
+    cents = line.amount_cents;
+  } else if (spotPrice !== null) {
+    cents = spotPrice;
+  } else if (!client) {
+    warn = "No client yet";
+  } else if (client.bill_mode === "per_push") {
+    cents = client.rate_cents;
+    if (client.rate_cents <= 0) warn = "No rate set";
+  } else {
+    const b = billedMinutes(minutes, client.min_minutes, client.round_to);
+    billed = b.billed;
+    minApplied = b.minApplied;
+    cents = Math.round((b.billed * client.rate_cents) / 60);
+    if (client.rate_cents <= 0) warn = "No rate set";
+    else if (minutes === null) warn = "No start time, billed the minimum";
+  }
+  return { ...line, bill_client_id: clientId, client_from: from, minutes, billed_minutes: billed, min_applied: minApplied, cents, warn };
+}
+
+// ---------- months (in the business's time zone) ----------
+
+export function monthOf(iso: string, tz: string): string {
+  const d = new Date(iso);
+  const p = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit" }).formatToParts(d);
+  const y = p.find((x) => x.type === "year")?.value ?? "0000";
+  const m = p.find((x) => x.type === "month")?.value ?? "01";
+  return `${y}-${m}`;
+}
+
+export function dayOf(iso: string, tz: string): string {
+  return new Date(iso).toLocaleDateString("en-CA", { timeZone: tz });
+}
+
+export function clockOf(iso: string | null, tz: string): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+}
+
+/** SNOW-202612-ACME (then -2, -3 ... when taken). */
+export function snowInvoiceNo(month: string, clientName: string, taken: string[]): string {
+  const slug = clientName.toUpperCase().replace(/[^A-Z0-9]+/g, "").slice(0, 8) || "CLIENT";
+  const base = `SNOW-${month.replace("-", "")}-${slug}`;
+  let no = base;
+  let n = 1;
+  while (taken.includes(no)) no = `${base}-${++n}`;
+  return no;
+}
+
+export const dollarsToCents = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(String(v).replace(/[$,\s]/g, ""));
+  if (!Number.isFinite(n) || n < 0 || n > 1_000_000) return null;
+  return Math.round(n * 100);
+};
+
+export const fmtMoney = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
+
+// ---------- CSV (one client, one month) ----------
+
+function csvSafe(v: string | null | undefined): string {
+  const s = v ?? "";
+  return s !== "" && "=+-@\t\r".includes(s[0]) ? `'${s}` : s;
+}
+function csvCell(v: string | number | null | undefined): string {
+  const s = v === null || v === undefined ? "" : String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function buildSnowCsv(
+  lines: PricedLine[],
+  o: { invoiceNo: string; clientName: string; month: string; tz: string; client: SnowClient | null },
+): string {
+  const head = ["Invoice", "Client", "Line #", "Date", "Spot", "Address", "Route", "Storm", "Done by", "Started", "Finished", "Minutes", "Billed minutes", "Amount", "Note"];
+  const rows: (string | number | null)[][] = [head];
+  let total = 0;
+  let pushes = 0;
+  for (const l of lines) {
+    if (l.excluded) continue;
+    pushes++;
+    total += l.cents;
+    rows.push([
+      o.invoiceNo,
+      csvSafe(o.clientName),
+      l.id,
+      dayOf(l.done_at, o.tz),
+      csvSafe(l.place_name),
+      csvSafe(l.address),
+      csvSafe(l.route_name),
+      csvSafe(l.snow_type),
+      csvSafe(l.done_by_name),
+      clockOf(l.started_at, o.tz),
+      clockOf(l.done_at, o.tz),
+      l.minutes,
+      l.billed_minutes,
+      (l.cents / 100).toFixed(2),
+      csvSafe(l.description),
+    ]);
+  }
+  rows.push([]);
+  rows.push(["TOTAL", "", `${pushes} pushes`, "", "", "", "", "", "", "", "", "", "", (total / 100).toFixed(2), ""]);
+  return "\ufeff" + rows.map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
