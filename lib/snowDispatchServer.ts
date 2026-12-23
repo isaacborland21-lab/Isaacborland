@@ -83,7 +83,8 @@ async function fetchCrew(): Promise<Crew[]> {
   const list = await client.users.getUserList({ limit: 100 });
   const crew: Crew[] = [];
   for (const u of list.data) {
-    const meta = u.publicMetadata as PublicMetadata;
+    const meta = u.publicMetadata as PublicMetadata & { linkedTo?: string | null };
+    if (meta.linkedTo) continue; // merged into another account (Admin -> Merge accounts): the main account stands for them
     if (canUseSnow(meta)) crew.push({ id: u.id, name: displayName(u) });
   }
   crew.sort((a, b) => a.name.localeCompare(b.name));

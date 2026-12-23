@@ -16,7 +16,11 @@ import type { PublicMetadata } from "@/lib/supabaseAdmin";
 //
 // A role change in the Admin tab reaches the token when it next refreshes (about a minute).
 
-export type Me = { userId: string; meta: PublicMetadata; name: string };
+// A sign-in that was merged into a main account (Admin -> Merge accounts, lib/accountLinks.ts) is treated as that
+// main account: `userId` and `name` are the main account's, so tags, snow work and everything else are saved under
+// one person and "my" lists match whichever email they signed in with. `signInId` is the account actually signed in.
+// The switches (`meta`) are the same on both, since a merge keeps them in sync.
+export type Me = { userId: string; meta: PublicMetadata; name: string; signInId: string };
 
 type Named = { firstName: string | null; lastName: string | null; username: string | null };
 
@@ -66,11 +70,24 @@ async function fromClerk(userId: string): Promise<Pick<Me, "meta" | "name">> {
   }
 }
 
-/** The signed-in person, or null when nobody is signed in. */
+/** The main account this sign-in was merged into, or null. */
+function mainAccountOf(meta: PublicMetadata, userId: string): string | null {
+  const linkedTo = (meta as { linkedTo?: unknown }).linkedTo;
+  return typeof linkedTo === "string" && /^user_[A-Za-z0-9]+$/.test(linkedTo) && linkedTo !== userId ? linkedTo : null;
+}
+
+/** The signed-in person, or null when nobody is signed in. A merged sign-in comes back as its main account. */
 export async function currentUser(): Promise<Me | null> {
   const { userId, sessionClaims } = auth();
   if (!userId) return null;
-  const quick = fromClaims(sessionClaims as Record<string, unknown> | null | undefined);
-  if (quick) return { userId, ...quick };
-  return { userId, ...(await fromClerk(userId)) };
+  const own = fromClaims(sessionClaims as Record<string, unknown> | null | undefined) ?? (await fromClerk(userId));
+  const mainId = mainAccountOf(own.meta, userId);
+  if (!mainId) return { userId, signInId: userId, ...own };
+  let name = own.name;
+  try {
+    name = (await fromClerk(mainId)).name; // cached a minute, so this is rare
+  } catch {
+    // The main account's name is a nicety: keep this sign-in's own name rather than failing the request.
+  }
+  return { userId: mainId, signInId: userId, meta: own.meta, name };
 }
