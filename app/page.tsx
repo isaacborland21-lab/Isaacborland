@@ -12,6 +12,7 @@ import SidewalksTab from "./sidewalks/SidewalksTab";
 import PokerTab, { PokerContent, normalizePoker } from "./poker/PokerTab";
 import { normalizeProjects, Project } from "@/lib/projects";
 import { readUrl, writeUrl } from "@/lib/urlState";
+import { MergeCounts, MergeRecord, describeCounts } from "@/lib/accountMerge";
 import { APPROVE_ROLES, ROLES, ROLE_LABEL, Role, applyRole, isRole, isWaitingForAccess, roleOf } from "@/lib/roles";
 import AliveBackground from "./AliveBackground";
 import { DEFAULT_PLAN } from "./foodDefaults";
@@ -137,7 +138,9 @@ type AdminUser = {
   id: string;
   email: string;
   firstName: string | null;
+  lastName?: string | null;
   createdAt?: number;
+  lastActiveAt?: number | null;
   owner: boolean;
   tabAdmin: Partial<Record<EditableTab | "invoice" | "snowStorm" | "snowManage", boolean>>;
   // Account linking: a secondary account points at its main account; the main account lists its secondaries.
@@ -412,118 +415,312 @@ const permissionLabel: Record<(typeof permissionKeys)[number], string> = {
   snowManage: "assign & manage snow spots",
 };
 
-// Combine two sign-ins into one account. The main account keeps its identity; the other one is
-// "linked" to it, shares its permissions (kept in sync automatically) and uses its dashboard calendar and
-// reminders. Reversible any time with Unlink.
-function AccountLinker({
-  users,
-  busy,
-  onLink,
-  onUnlink,
-}: {
-  users: AdminUser[];
-  busy: boolean;
-  onLink: (primaryId: string, secondaryId: string) => Promise<boolean>;
-  onUnlink: (id: string) => void;
-}) {
+// Merge accounts: one person who signed in with several emails ends up as several accounts. The owner picks the
+// main account and the extra ones, previews what moves, and merges. Every sign-in keeps working and counts as the
+// main account; the extra accounts' tags, snow work and other records move to the main account; access is the
+// combined (strongest) set. Each merge can be undone. See app/api/admin/merge/route.ts.
+function AccountMerger({ users, onChanged }: { users: AdminUser[]; onChanged: () => Promise<void> }) {
   const [primaryId, setPrimaryId] = useState("");
-  const [secondaryId, setSecondaryId] = useState("");
-  const nameOf = (u: AdminUser) => (u.firstName ? `${u.firstName} (${u.email})` : u.email);
-  const primaries = users.filter((u) => !u.linkedTo);
-  const secondaries = users.filter(
-    (u) => !u.owner && !u.linkedTo && !(u.linkedAccounts && u.linkedAccounts.length > 0) && u.id !== primaryId
-  );
-  const groups = users.filter((u) => u.linkedAccounts && u.linkedAccounts.length > 0);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [preview, setPreview] = useState<Record<string, MergeCounts> | null>(null);
+  const [merges, setMerges] = useState<MergeRecord[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
 
-  async function submit() {
-    const p = users.find((u) => u.id === primaryId);
-    const s = users.find((u) => u.id === secondaryId);
-    if (!p || !s) return;
+  const byId = new Map(users.map((u) => [u.id, u]));
+  const label = (id: string) => {
+    const u = byId.get(id);
+    if (!u) return "a deleted account";
+    const name = [u.firstName, u.lastName].filter(Boolean).join(" ");
+    return name ? `${name} (${u.email})` : u.email;
+  };
+  const personKey = (u: AdminUser) => [u.firstName, u.lastName].filter(Boolean).join(" ").trim().toLowerCase();
+
+  async function loadMerges() {
+    try {
+      const res = await fetch("/api/admin/merge");
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Couldn't load past merges.");
+      setMerges(d.merges ?? []);
+    } catch (e) {
+      setMerges([]);
+      setErr((e as Error).message);
+    }
+  }
+  useEffect(() => {
+    loadMerges();
+  }, []);
+
+  const mains = users.filter((u) => !u.linkedTo);
+  const others = users.filter(
+    (u) => u.id !== primaryId && !u.owner && !u.linkedTo && !(u.linkedAccounts && u.linkedAccounts.length > 0)
+  );
+
+  // Accounts that share a first + last name and aren't merged yet: likely the same person.
+  const suggestions = (() => {
+    const groups = new Map<string, AdminUser[]>();
+    for (const u of users) {
+      if (u.linkedTo) continue;
+      const k = personKey(u);
+      if (!k) continue;
+      groups.set(k, [...(groups.get(k) ?? []), u]);
+    }
+    const canFold = (u: AdminUser) => !u.owner && !(u.linkedAccounts && u.linkedAccounts.length > 0);
+    return Array.from(groups.values()).filter((g) => g.length >= 2 && g.some(canFold));
+  })();
+
+  function start(group: AdminUser[]) {
+    // The owner, else an account that's already a main account, else the one used most recently.
+    const main =
+      group.find((u) => u.owner) ??
+      group.find((u) => u.linkedAccounts && u.linkedAccounts.length > 0) ??
+      [...group].sort((a, b) => (b.lastActiveAt ?? 0) - (a.lastActiveAt ?? 0))[0];
+    setPrimaryId(main.id);
+    setPicked(group.filter((u) => u.id !== main.id && !u.owner && !(u.linkedAccounts && u.linkedAccounts.length > 0)).map((u) => u.id));
+    setPreview(null);
+    setMsg(null);
+    setErr(null);
+  }
+
+  async function loadPreview() {
+    if (!primaryId || picked.length === 0) return;
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/admin/merge?ids=${encodeURIComponent([primaryId, ...picked].join(","))}`);
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Couldn't preview the merge.");
+      setPreview(d.counts ?? {});
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runMerge() {
+    if (!primaryId || picked.length === 0) return;
     if (
       !window.confirm(
-        `Combine ${nameOf(s)} into ${nameOf(p)}?\n\nBoth sign-ins will get the same access, and ${s.firstName || s.email} will use ${p.firstName || p.email}'s dashboard calendar and reminders. You can unlink them again later.`
+        `Merge ${picked.length === 1 ? "this account" : `these ${picked.length} accounts`} into ${label(primaryId)}?\n\n` +
+          `${picked.map(label).join("\n")}\n\nTheir records move to the main account, every sign-in gets the combined access, and any of these emails then signs in as the same person. You can undo it later.`
       )
     )
       return;
-    if (await onLink(p.id, s.id)) {
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "merge", primaryId, secondaryIds: picked }),
+      });
+      const d = await res.json().catch(() => ({}));
+      const done = ((d.results ?? []) as { secondaryId: string; counts?: MergeCounts; error?: string }[]).filter((r) => !r.error);
+      if (done.length > 0) {
+        setMsg(`Merged into ${label(primaryId)}: ${done.map((r) => `${label(r.secondaryId)} (moved ${describeCounts(r.counts)})`).join("; ")}.`);
+      }
+      if (!res.ok) throw new Error(d.error || "The merge didn't finish.");
       setPrimaryId("");
-      setSecondaryId("");
+      setPicked([]);
+      setPreview(null);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      await Promise.all([onChanged().catch(() => undefined), loadMerges()]);
+      setBusy(false);
     }
   }
+
+  async function undo(m: MergeRecord) {
+    if (
+      !window.confirm(
+        `Undo merging ${label(m.secondaryId)} into ${label(m.primaryId)}?\n\nThe records that moved go back (${describeCounts(m.counts)}), and that account gets back the access it had before. Anything saved after the merge stays with ${label(m.primaryId)}.`
+      )
+    )
+      return;
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/admin/merge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "undo", mergeId: m.id }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Couldn't undo the merge.");
+      setMsg(`Undone: ${label(m.secondaryId)} is its own account again (put back ${describeCounts(d.counts)}).`);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      await Promise.all([onChanged().catch(() => undefined), loadMerges()]);
+      setBusy(false);
+    }
+  }
+
+  // Accounts combined the older way (Clerk only, no records moved): offer a plain Unlink for those.
+  async function unlinkOld(id: string) {
+    if (!window.confirm(`Unlink ${label(id)}? It goes back to being its own account.`)) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/admin/link", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "unlink", accountId: id }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.error || "Failed to unlink the account.");
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      await onChanged().catch(() => undefined);
+      setBusy(false);
+    }
+  }
+
+  const active = (merges ?? []).filter((m) => !m.undoneAt && byId.get(m.secondaryId)?.linkedTo === m.primaryId);
+  const activeIds = new Set(active.map((m) => m.secondaryId));
+  const oldLinks = users.filter((u) => u.linkedTo && !activeIds.has(u.id));
+
+  const combinedAccess = (() => {
+    const ids = [primaryId, ...picked];
+    const on = new Set<string>();
+    let owner = false;
+    for (const id of ids) {
+      const u = byId.get(id);
+      if (!u) continue;
+      if (u.owner) owner = true;
+      for (const [k, v] of Object.entries(u.tabAdmin ?? {})) if (v === true) on.add(k);
+    }
+    if (owner) return "owner (full access)";
+    const names = permissionKeys.filter((k) => on.has(k)).map((k) => permissionLabel[k]);
+    return names.length > 0 ? names.join(", ") : "no tabs yet";
+  })();
+
+  const small: React.CSSProperties = { fontFamily: sans, fontSize: 12, color: "var(--text-dim)", margin: 0 };
 
   return (
     <div style={{ borderTop: "1px solid var(--surface-border)", paddingTop: 16, marginBottom: 20 }}>
       <p style={{ fontFamily: mono, fontSize: 11, color: "var(--accent)", textTransform: "uppercase", letterSpacing: "0.06em", margin: "0 0 6px 0" }}>
-        Combine accounts
+        Merge accounts
       </p>
-      <p style={{ fontFamily: sans, fontSize: 12, color: "var(--text-dim)", margin: "0 0 12px 0", maxWidth: 520 }}>
-        Pick the main account, then the account to fold into it. Either sign-in then acts as one account: same tabs and switches
-        (changing one changes both), and the dashboard calendar and reminders come from the main account.
+      <p style={{ ...small, margin: "0 0 12px 0", maxWidth: 560 }}>
+        For one person who signed in with more than one email. Pick their main account and the extra ones. Their tags, snow work and other
+        records move to the main account, they get the combined access, and whichever email they sign in with, the site treats them as the same
+        person. You can undo a merge.
       </p>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+
+      {suggestions.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 12 }}>
+          {suggestions.map((g) => (
+            <div key={g.map((u) => u.id).join()} style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <span style={{ fontFamily: sans, fontSize: 13 }}>
+                Looks like the same person: {[g[0].firstName, g[0].lastName].filter(Boolean).join(" ")} ({g.length} accounts)
+              </span>
+              <button onClick={() => start(g)} disabled={busy} style={{ ...editButtonStyle }}>
+                Set up merge
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <select
           aria-label="Main account"
           value={primaryId}
           onChange={(e) => {
             setPrimaryId(e.target.value);
-            if (e.target.value === secondaryId) setSecondaryId("");
+            setPicked((p) => p.filter((id) => id !== e.target.value));
+            setPreview(null);
           }}
-          style={{ ...inputStyle, width: "auto", minWidth: 220 }}
+          style={{ ...inputStyle, width: "auto", minWidth: 260, maxWidth: "100%" }}
         >
-          <option value="">Main account…</option>
-          {primaries.map((u) => (
+          <option value="">Main account (the one to keep)…</option>
+          {mains.map((u) => (
             <option key={u.id} value={u.id}>
-              {nameOf(u)}
+              {label(u.id)}
               {u.owner ? " — owner" : ""}
             </option>
           ))}
         </select>
-        <select
-          aria-label="Account to fold in"
-          value={secondaryId}
-          onChange={(e) => setSecondaryId(e.target.value)}
-          style={{ ...inputStyle, width: "auto", minWidth: 220 }}
-        >
-          <option value="">Fold in this account…</option>
-          {secondaries.map((u) => (
-            <option key={u.id} value={u.id}>
-              {nameOf(u)}
-            </option>
-          ))}
-        </select>
-        <button
-          onClick={submit}
-          disabled={busy || !primaryId || !secondaryId}
-          style={{ ...cancelButtonStyle, color: "var(--accent)" }}
-        >
-          Combine
-        </button>
+        {primaryId && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <p style={small}>Fold these into it:</p>
+            {others.length === 0 && <p style={small}>No other accounts can be merged.</p>}
+            {others.map((u) => (
+              <label key={u.id} style={{ display: "flex", alignItems: "center", gap: 8, fontFamily: sans, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={picked.includes(u.id)}
+                  onChange={(e) => {
+                    setPicked((p) => (e.target.checked ? [...p, u.id] : p.filter((x) => x !== u.id)));
+                    setPreview(null);
+                  }}
+                />
+                {label(u.id)}
+              </label>
+            ))}
+          </div>
+        )}
+        {primaryId && picked.length > 0 && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button onClick={loadPreview} disabled={busy} style={cancelButtonStyle}>
+              Preview
+            </button>
+            <button onClick={runMerge} disabled={busy || !preview} style={{ ...cancelButtonStyle, color: "var(--accent)" }}>
+              Merge {picked.length === 1 ? "1 account" : `${picked.length} accounts`}
+            </button>
+          </div>
+        )}
+        {preview && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, fontFamily: sans, fontSize: 13 }}>
+            <span>Main account {label(primaryId)} has now: {describeCounts(preview[primaryId])}.</span>
+            {picked.map((id) => (
+              <span key={id}>
+                Moves over from {label(id)}: {describeCounts(preview[id])}.
+              </span>
+            ))}
+            <span>Access after the merge, on every sign-in: {combinedAccess}.</span>
+          </div>
+        )}
       </div>
-      {groups.length > 0 && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 14 }}>
-          {groups.map((p) => (
-            <div key={p.id} style={{ fontFamily: sans, fontSize: 13 }}>
-              <span>{nameOf(p)}</span>
-              <span style={{ fontFamily: mono, fontSize: 11, color: "var(--text-dim)" }}> — main account, combined with:</span>
-              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6, paddingLeft: 14 }}>
-                {users
-                  .filter((x) => x.linkedTo === p.id)
-                  .map((s) => (
-                    <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                      <span style={{ color: "var(--text-dim)" }}>{nameOf(s)}</span>
-                      <button
-                        onClick={() => {
-                          if (window.confirm(`Unlink ${nameOf(s)}? It goes back to being its own account and stops using ${nameOf(p)}'s calendar and reminders.`))
-                            onUnlink(s.id);
-                        }}
-                        disabled={busy}
-                        style={{ ...editButtonStyle, color: "var(--text-dim)" }}
-                      >
-                        Unlink
-                      </button>
-                    </div>
-                  ))}
-              </div>
+
+      {msg && <p style={{ ...small, color: "var(--accent)", marginTop: 10 }}>{msg}</p>}
+      {err && <p style={errorStyle}>{err}</p>}
+
+      {(active.length > 0 || oldLinks.length > 0) && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 14 }}>
+          <p style={small}>Merged accounts:</p>
+          {active.map((m) => (
+            <div key={m.id} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", fontFamily: sans, fontSize: 13 }}>
+              <span>
+                {label(m.secondaryId)} → {label(m.primaryId)}
+              </span>
+              <span style={{ fontFamily: mono, fontSize: 11, color: "var(--text-dim)" }}>
+                {new Date(m.mergedAt).toLocaleDateString()} · moved {describeCounts(m.counts)}
+              </span>
+              <button onClick={() => undo(m)} disabled={busy} style={{ ...editButtonStyle, color: "var(--text-dim)" }}>
+                Undo
+              </button>
+            </div>
+          ))}
+          {oldLinks.map((u) => (
+            <div key={u.id} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", fontFamily: sans, fontSize: 13 }}>
+              <span>
+                {label(u.id)} → {u.linkedTo ? label(u.linkedTo) : ""}
+              </span>
+              <span style={{ fontFamily: mono, fontSize: 11, color: "var(--text-dim)" }}>combined access only, no records moved</span>
+              <button onClick={() => unlinkOld(u.id)} disabled={busy} style={{ ...editButtonStyle, color: "var(--text-dim)" }}>
+                Unlink
+              </button>
             </div>
           ))}
         </div>
@@ -609,50 +806,6 @@ function AdminTab({
     if (!res.ok) throw new Error("Failed to reload users.");
     const d = await res.json();
     setUsers(d.users);
-  }
-
-  async function linkAccounts(primaryId: string, secondaryId: string): Promise<boolean> {
-    setPending("link");
-    setError(null);
-    try {
-      const res = await fetch("/api/admin/link", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "link", primaryId, secondaryId }),
-      });
-      if (!res.ok) {
-        const e = await res.json().catch(() => ({}));
-        throw new Error(e.error || "Failed to combine the accounts.");
-      }
-      await reloadUsers();
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setPending(null);
-    }
-  }
-
-  async function unlinkAccount(accountId: string) {
-    setPending("link");
-    setError(null);
-    try {
-      const res = await fetch("/api/admin/link", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "unlink", accountId }),
-      });
-      if (!res.ok) {
-        const e = await res.json().catch(() => ({}));
-        throw new Error(e.error || "Failed to unlink the account.");
-      }
-      await reloadUsers();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setPending(null);
-    }
   }
 
   async function removeAll(u: AdminUser) {
@@ -804,7 +957,7 @@ function AdminTab({
         );
       })()}
 
-      <AccountLinker users={users} busy={pending === "link"} onLink={linkAccounts} onUnlink={unlinkAccount} />
+      <AccountMerger users={users} onChanged={reloadUsers} />
 
       <p style={{ fontFamily: sans, fontSize: 13, color: "var(--text-dim)", margin: "0 0 16px 0", borderTop: "1px solid var(--surface-border)", paddingTop: 16 }}>
         Pick a role to set a person&apos;s job access in one step, or tick individual tabs to fine-tune. A role only changes Graffiti, Work orders, Lawn care, Other jobs, Snow, Sidewalks and Invoice; their other tabs stay as they are.

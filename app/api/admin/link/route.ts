@@ -1,19 +1,14 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
-import { Flags, LinkedMetadata } from "@/lib/accountLinks";
+import { LinkedMetadata, linkInClerk, linkProblem, unlinkInClerk } from "@/lib/accountLinks";
 
-// Combines two accounts into one (or splits them again). Owner-only.
+// Combines two accounts into one (or splits them again) in Clerk only. Owner-only.
 //   { action: "link", primaryId, secondaryId }  fold the secondary sign-in into the main account
 //   { action: "unlink", accountId }             take a folded-in account back out
-// See lib/accountLinks.ts for what "combined" means.
+// See lib/accountLinks.ts for what "combined" means. The Admin tab now uses /api/admin/merge, which also moves
+// the folded-in account's records (tags, snow work, ...) and can be undone; this route is kept for older pages.
 
 export const dynamic = "force-dynamic";
-
-function union(a: Flags = {}, b: Flags = {}): Flags {
-  const out: Flags = {};
-  for (const k of Array.from(new Set([...Object.keys(a), ...Object.keys(b)]))) out[k] = a[k] === true || b[k] === true;
-  return out;
-}
 
 export async function PUT(request: Request) {
   const { userId } = auth();
@@ -45,21 +40,11 @@ export async function PUT(request: Request) {
     } catch {
       return NextResponse.json({ error: "That user no longer exists." }, { status: 404 });
     }
-    const primaryId = (secondary.publicMetadata as LinkedMetadata).linkedTo;
-    if (!primaryId) {
+    if (!(secondary.publicMetadata as LinkedMetadata).linkedTo) {
       return NextResponse.json({ error: "That account isn't combined with another one." }, { status: 400 });
     }
     try {
-      try {
-        const primary = await client.users.getUser(primaryId);
-        const pm = primary.publicMetadata as LinkedMetadata;
-        await client.users.updateUserMetadata(primaryId, {
-          publicMetadata: { linkedAccounts: (pm.linkedAccounts ?? []).filter((id) => id !== accountId) },
-        });
-      } catch {
-        // The main account is already gone; just free this one.
-      }
-      await client.users.updateUserMetadata(accountId, { publicMetadata: { linkedTo: null, owner: false } });
+      await unlinkInClerk(client, accountId, null);
     } catch {
       return NextResponse.json({ error: "Failed to unlink the account." }, { status: 500 });
     }
@@ -82,48 +67,13 @@ export async function PUT(request: Request) {
   } catch {
     return NextResponse.json({ error: "One of those users no longer exists." }, { status: 404 });
   }
-
-  const pm = primary.publicMetadata as LinkedMetadata;
-  const sm = secondary.publicMetadata as LinkedMetadata;
-  if (pm.linkedTo) {
-    return NextResponse.json({ error: "The main account is itself combined into another one. Pick that one instead." }, { status: 400 });
-  }
-  if (sm.linkedTo || (sm.linkedAccounts && sm.linkedAccounts.length > 0)) {
-    return NextResponse.json({ error: "That account is already part of a combined account." }, { status: 400 });
-  }
-  if (sm.owner === true) {
-    return NextResponse.json({ error: "The owner account has to be the main account, not the one folded in." }, { status: 400 });
-  }
-
-  // Private data the secondary has that the main account lacks moves over so nothing silently disappears.
-  const pp = (primary.privateMetadata ?? {}) as Record<string, unknown>;
-  const sp = (secondary.privateMetadata ?? {}) as Record<string, unknown>;
-  const carry: Record<string, unknown> = {};
-  const carried: string[] = [];
-  if (!pp.calendarUrls && sp.calendarUrls) {
-    carry.calendarUrls = sp.calendarUrls;
-    carried.push("calendar");
-  }
-  if (!pp.remindersAppleId && !pp.remindersAppPassword && (sp.remindersAppleId || sp.remindersAppPassword)) {
-    if (sp.remindersAppleId) carry.remindersAppleId = sp.remindersAppleId;
-    if (sp.remindersAppPassword) carry.remindersAppPassword = sp.remindersAppPassword;
-    carried.push("reminders");
-  }
-
-  const merged = union(pm.tabAdmin as Flags | undefined, sm.tabAdmin as Flags | undefined);
-  const linkedAccounts = Array.from(new Set([...(pm.linkedAccounts ?? []), secondaryId]));
+  const problem = linkProblem(primary, secondary);
+  if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
   try {
-    await client.users.updateUserMetadata(primaryId, {
-      publicMetadata: { tabAdmin: merged, linkedAccounts },
-      ...(Object.keys(carry).length > 0 ? { privateMetadata: carry } : {}),
-    });
-    await client.users.updateUserMetadata(secondaryId, {
-      publicMetadata: { owner: pm.owner === true, tabAdmin: merged, linkedTo: primaryId },
-    });
+    const { carried } = await linkInClerk(client, primary, secondary);
+    return NextResponse.json({ ok: true, carried });
   } catch {
     return NextResponse.json({ error: "Failed to combine the accounts." }, { status: 500 });
   }
-
-  return NextResponse.json({ ok: true, carried });
 }
