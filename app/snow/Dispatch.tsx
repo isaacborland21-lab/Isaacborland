@@ -5,6 +5,7 @@ import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
 import { LeafletNS, SAT_ATTRIBUTION, SAT_PLACES_URL, SAT_STREETS_URL, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
 import { fmtDistance, metersBetween } from "@/lib/snow";
+import { ErasePt, eraseLine, polygonHit } from "@/lib/planErase";
 import {
   Crew,
   DispatchLocation,
@@ -1023,6 +1024,8 @@ const metersPerPixel = (m: LMap) => (156543.03392 * Math.cos((m.getCenter().lat 
 // Screen-pixel stroke weight for a stroke that should cover `meters` of ground, clamped so it stays visible.
 const weightPx = (meters: number, m: LMap) => Math.max(1.5, Math.min(240, meters / metersPerPixel(m)));
 
+// Smallest eraser radius in screen px (the selected brush size sets it when that is bigger).
+const ERASER_MIN_RADIUS = 12;
 /** The drawing tools for a plow plan. null = no tool (pan/look only). */
 type Tool = "brush" | "line" | "rect" | "oval" | "erase" | null;
 const TOOLS: [Exclude<Tool, null>, string][] = [
@@ -1086,55 +1089,57 @@ function PlowPlanModal({
   toolRef.current = tool;
   const hasPin = loc.lat !== null && loc.lng !== null;
 
-  // Remove one drawn shape (used by the eraser — clicking a shape with the Erase tool active).
-  const removeFeatureLayer = useCallback((layer: unknown) => {
-    const i = featsRef.current.findIndex((f) => f.layer === layer);
-    if (i === -1) return;
-    (mapRef.current as { removeLayer?: (l: unknown) => void } | null)?.removeLayer?.(featsRef.current[i].layer);
-    featsRef.current.splice(i, 1);
-    setCount(featsRef.current.length);
-    setDirty(true);
+  // Undo history. "draw" = a shape was added (undo removes the newest shape, as before). An array = an
+  // eraser swipe, holding every shape as it was before the swipe, so undo puts back what was erased.
+  const historyRef = useRef<("draw" | PlanFeature[])[]>([]);
+  const [histLen, setHistLen] = useState(0);
+  const pushHistory = useCallback((h: "draw" | PlanFeature[]) => {
+    historyRef.current.push(h);
+    setHistLen(historyRef.current.length);
   }, []);
 
-  // Make a shape erasable: a click on it removes it, but only while the Erase tool is selected.
-  const attachErase = useCallback(
-    (layer: { on?: (e: string, cb: (ev: unknown) => void) => void }) => {
-      layer.on?.("click", (ev: unknown) => {
-        if (toolRef.current !== "erase") return;
-        (LRef.current as unknown as { DomEvent?: { stop?: (e: unknown) => void } } | null)?.DomEvent?.stop?.(ev);
-        removeFeatureLayer(layer);
-      });
-    },
-    [removeFeatureLayer],
-  );
+  // Build and add the map layer for one saved shape.
+  const layerFor = useCallback((f: PlanFeature): unknown => {
+    const L = LRef.current as { polyline: (...a: unknown[]) => unknown; polygon: (...a: unknown[]) => unknown } | null;
+    const map = mapRef.current;
+    if (!L || !map) return null;
+    const ll =
+      f.geometry.type === "LineString"
+        ? f.geometry.coordinates.map(([lng, lat]) => [lat, lng])
+        : f.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
+    const hi = { color: f.properties.color, weight: weightPx(f.properties.width, map as unknown as LMap), opacity: 1, lineCap: "round", lineJoin: "round", renderer: plowRendererRef.current };
+    const layer =
+      f.geometry.type === "LineString"
+        ? (L.polyline(ll, hi) as { addTo: (m: unknown) => unknown })
+        : (L.polygon(ll, { ...hi, fillOpacity: 0.5 }) as { addTo: (m: unknown) => unknown });
+    layer.addTo(map);
+    return layer;
+  }, []);
 
-  const clearLayers = useCallback(() => {
+  // Remove every shape layer from the map (the plan data itself is up to the caller).
+  const removeAllLayers = useCallback(() => {
     const map = mapRef.current as { removeLayer?: (l: unknown) => void } | null;
     for (const f of featsRef.current) map?.removeLayer?.(f.layer);
     featsRef.current = [];
-    setCount(0);
   }, []);
 
-  const renderPlan = useCallback((fc: PlanGeojson) => {
-    const L = LRef.current as { polyline: (...a: unknown[]) => unknown; polygon: (...a: unknown[]) => unknown } | null;
-    const map = mapRef.current;
-    if (!L || !map) return;
-    for (const f of fc.features) {
-      const ll =
-        f.geometry.type === "LineString"
-          ? f.geometry.coordinates.map(([lng, lat]) => [lat, lng])
-          : f.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
-      const hi = { color: f.properties.color, weight: weightPx(f.properties.width, map as unknown as LMap), opacity: 1, lineCap: "round", lineJoin: "round", renderer: plowRendererRef.current };
-      const layer =
-        f.geometry.type === "LineString"
-          ? (L.polyline(ll, hi) as { addTo: (m: unknown) => unknown })
-          : (L.polygon(ll, { ...hi, fillOpacity: 0.5 }) as { addTo: (m: unknown) => unknown });
-      layer.addTo(map);
-      attachErase(layer as unknown as { on?: (e: string, cb: (ev: unknown) => void) => void });
-      featsRef.current.push({ feature: f, layer });
-    }
-    setCount(featsRef.current.length);
-  }, [attachErase]);
+  const clearLayers = useCallback(() => {
+    removeAllLayers();
+    historyRef.current = [];
+    setHistLen(0);
+    setCount(0);
+  }, [removeAllLayers]);
+
+  const renderPlan = useCallback(
+    (fc: PlanGeojson) => {
+      for (const f of fc.features) {
+        const layer = layerFor(f);
+        if (layer) featsRef.current.push({ feature: f, layer });
+      }
+      setCount(featsRef.current.length);
+    },
+    [layerFor],
+  );
 
   const loadType = useCallback(
     async (t: SnowType) => {
@@ -1192,6 +1197,10 @@ function PlowPlanModal({
           layer: { addLatLng?: (ll: unknown) => void; setLatLngs?: (ll: unknown) => void };
         };
         let cur: Draw | null = null;
+        // Eraser swipe in progress: the shapes as they were before it started (for undo), and whether it
+        // has erased anything yet. The eraser hit-tests in code rather than relying on clicks reaching the
+        // shapes: the pin marker's layer sits above the highlight pane and swallowed those clicks.
+        let erasing: { before: PlanFeature[]; changed: boolean } | null = null;
         // Leaflet's own event→latlng mapping: accounts for the container's exact position, borders and
         // page scroll, so the drawn shape stays under the cursor/finger (manual rect math drifted).
         const at = (ev: PointerEvent) => (map as { mouseEventToLatLng: (e: unknown) => { lat: number; lng: number } }).mouseEventToLatLng(ev);
@@ -1225,16 +1234,68 @@ function PlowPlanModal({
           }
           return maxx - minx > 1e-9 && maxy - miny > 1e-9;
         };
+        // Erase whatever is under the pointer: the touched part of a brush stroke or line (the rest stays),
+        // or a whole box/oval. Reach = eraser radius + the stroke's own half-width, so the visible gap
+        // matches the eraser size however thick the highlight is.
+        const eraseAt = (ev: PointerEvent) => {
+          if (!erasing) return;
+          const m = map as unknown as LMap & {
+            mouseEventToContainerPoint: (e: unknown) => { x: number; y: number };
+            latLngToContainerPoint: (ll: [number, number]) => { x: number; y: number };
+            removeLayer: (l: unknown) => void;
+          };
+          const p = m.mouseEventToContainerPoint(ev);
+          const r = Math.max(ERASER_MIN_RADIUS, widthRef.current / 2);
+          const toPt = ([lng, lat]: [number, number]): ErasePt => {
+            const c = m.latLngToContainerPoint([lat, lng]);
+            return { x: c.x, y: c.y, lng, lat };
+          };
+          let changed = false;
+          const next: PlanLayer[] = [];
+          for (const it of featsRef.current) {
+            const f = it.feature;
+            const reach = r + weightPx(f.properties.width, m) / 2;
+            if (f.geometry.type === "Polygon") {
+              if (polygonHit(f.geometry.coordinates[0].map(toPt), p, reach)) {
+                m.removeLayer(it.layer);
+                changed = true;
+              } else next.push(it);
+              continue;
+            }
+            const pieces = eraseLine(f.geometry.coordinates.map(toPt), p, reach);
+            if (pieces === null) {
+              next.push(it);
+              continue;
+            }
+            m.removeLayer(it.layer);
+            changed = true;
+            for (const pc of pieces) {
+              const nf: PlanFeature = { ...f, geometry: { type: "LineString", coordinates: pc.map((q) => [q.lng, q.lat] as [number, number]) } };
+              const layer = layerFor(nf);
+              if (layer) next.push({ feature: nf, layer });
+            }
+          }
+          if (!changed) return;
+          featsRef.current = next;
+          erasing.changed = true;
+          setCount(next.length);
+          setDirty(true);
+        };
         el.addEventListener(
           "pointerdown",
           (ev) => {
             const t = toolRef.current;
-            if (!t || t === "erase") return; // erase = tap a shape (handled on the shape itself)
+            if (!t) return;
             ev.preventDefault(); // don't let the touch start a scroll/pan
             try {
               el.setPointerCapture(ev.pointerId);
             } catch {
               /* capture is best-effort */
+            }
+            if (t === "erase") {
+              erasing = { before: featsRef.current.map((f) => f.feature), changed: false };
+              eraseAt(ev);
+              return;
             }
             const ll = at(ev);
             const isPoly = t === "rect" || t === "oval";
@@ -1245,7 +1306,6 @@ function PlowPlanModal({
               setLatLngs?: (ll: unknown) => void;
             };
             layer.addTo(map);
-            attachErase(layer as unknown as { on?: (e: string, cb: (ev: unknown) => void) => void });
             cur = { tool: t, start: { lat: ll.lat, lng: ll.lng }, pts: [[ll.lng, ll.lat]], width: widthRef.current, color: colorRef.current, isPoly, layer };
           },
           { passive: false },
@@ -1253,6 +1313,11 @@ function PlowPlanModal({
         el.addEventListener(
           "pointermove",
           (ev) => {
+            if (erasing) {
+              ev.preventDefault();
+              eraseAt(ev);
+              return;
+            }
             if (!cur) return;
             ev.preventDefault(); // keep the page/modal from scrolling mid-stroke on touch
             const ll = at(ev);
@@ -1278,6 +1343,12 @@ function PlowPlanModal({
           for (const it of featsRef.current) (it.layer as { setStyle?: (o: unknown) => void }).setStyle?.({ weight: weightPx(it.feature.properties.width, map as unknown as LMap) });
         };
         const finish = () => {
+          if (erasing) {
+            if (erasing.changed) pushHistory(erasing.before);
+            erasing = null;
+            restyle();
+            return;
+          }
           if (!cur) return;
           const d = cur;
           cur = null;
@@ -1303,6 +1374,7 @@ function PlowPlanModal({
           });
           setCount(featsRef.current.length);
           setDirty(true);
+          pushHistory("draw");
           restyle();
         };
         el.addEventListener("pointerup", finish);
@@ -1394,6 +1466,15 @@ function PlowPlanModal({
   }
 
   function undo() {
+    const last = historyRef.current.pop();
+    setHistLen(historyRef.current.length);
+    if (Array.isArray(last)) {
+      // Undo an eraser swipe: put every shape back as it was before the swipe.
+      removeAllLayers();
+      renderPlan({ type: "FeatureCollection", features: last });
+      setDirty(true);
+      return;
+    }
     const d = featsRef.current.pop();
     if (!d) return;
     (mapRef.current as unknown as { removeLayer: (l: unknown) => void })?.removeLayer(d.layer);
@@ -1497,7 +1578,7 @@ function PlowPlanModal({
                     </button>
                   ))}
                 </span>
-                <button type="button" className={g.linkbtn} disabled={count === 0} onClick={undo}>
+                <button type="button" className={g.linkbtn} disabled={count === 0 && histLen === 0} onClick={undo} data-testid="dispatch-plan-undo">
                   Undo
                 </button>
                 <button type="button" className={g.linkbtn} disabled={count === 0} onClick={clearAll}>
@@ -1507,7 +1588,7 @@ function PlowPlanModal({
               {tool && (
                 <p className={s.pinLine} data-testid="dispatch-plan-hint">
                   {tool === "erase"
-                    ? "Tap any shape on the map to erase it."
+                    ? "Drag over any highlight to erase that part. Boxes and ovals erase whole."
                     : tool === "brush"
                       ? "Draw freehand. Tap Brush again to stop and pan the map."
                       : `Drag to draw ${tool === "line" ? "a straight line" : tool === "rect" ? "a box" : "an oval"}. Tap ${tool === "line" ? "Line" : tool === "rect" ? "Box" : "Oval"} again to stop.`}
