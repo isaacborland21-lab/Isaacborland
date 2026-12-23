@@ -130,3 +130,7 @@ create table if not exists public.snow_dispatch_route_assignees (
 create index if not exists snow_route_assignees_route on public.snow_dispatch_route_assignees (route_id);
 create index if not exists snow_route_assignees_user on public.snow_dispatch_route_assignees (user_id);
 alter table public.snow_dispatch_route_assignees enable row level security;
+
+-- The spot name now lives on the shared place (+ a per-route label), so a placement no longer sets
+-- locations.name. Drop its NOT NULL constraint (the column is kept as a harmless fallback).
+alter table public.snow_dispatch_locations alter column name drop not null;
