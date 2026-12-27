@@ -10,7 +10,8 @@ const sans = "'IBM Plex Sans', sans-serif";
 
 export const clerkAppearance = {
   variables: {
-    colorPrimary: "#e8703a",
+    colorPrimary: "#5ec6ff",
+    colorTextOnPrimaryBackground: "#06182b",
     colorBackground: "var(--surface)",
     colorText: "var(--text)",
     colorTextSecondary: "var(--text-dim)",

@@ -200,7 +200,7 @@ export default function CrewPage() {
                   cursor: "pointer",
                   border: `2px solid ${current === k ? "var(--accent)" : "var(--surface-border)"}`,
                   background: current === k ? "var(--accent)" : "var(--surface)",
-                  color: current === k ? "#fff" : "var(--text)",
+                  color: current === k ? "var(--on-accent)" : "var(--text)",
                 }}
               >
                 {KIND_LABEL[k]}
