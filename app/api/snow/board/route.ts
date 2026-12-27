@@ -76,5 +76,5 @@ export async function GET() {
   const meta = metaRes.data as { synced_at?: string | null } | null;
   const syncedAt = meta?.synced_at ? String(meta.synced_at) : null;
 
-  return NextResponse.json({ syncedAt, crew, sched, canSet }, { headers: noStore });
+  return NextResponse.json({ syncedAt, crew, sched, canSet, canCheck: who.owner }, { headers: noStore });
 }

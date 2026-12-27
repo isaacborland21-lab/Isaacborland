@@ -39,6 +39,8 @@ export type BoardData = {
   sched: Record<string, BoardRec>;
   /** False until the snowday_override table exists, so the sheet can say editing isn't set up yet. */
   canSet?: boolean;
+  /** True for the owner, who can check the Google Calendars from the board. */
+  canCheck?: boolean;
 };
 
 export const BOZEMAN = { lat: 45.6793, lon: -111.0373 };

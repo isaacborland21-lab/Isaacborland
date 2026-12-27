@@ -12,7 +12,8 @@
 
 .bar { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 2px 0 10px; }
 .secTitle { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-dim); font-weight: 700; margin: 0; }
-.synced { font-size: 11.5px; color: var(--text-dim); font-weight: 500; }
+.synced { font-size: 13px; color: var(--text-dim); font-weight: 500; }
+.synced b { color: var(--text); font-weight: 700; }
 
 /* weather lives in the board header so each day's forecast scrolls locked to its crew column */
 .wxhead { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 8px 6px 9px; border-radius: 10px; position: relative; overflow: hidden; }
@@ -115,3 +116,30 @@
 /* cold glass */
 .boardwrap,
 .wxmsg { background: var(--glass); border-color: var(--glass-bd); box-shadow: var(--glass-shadow); }
+
+/* check the calendars now (owner) */
+.check { margin: 0 0 14px; text-align: left; }
+.checkRow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.checkBtn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.checkBtn:disabled { opacity: .65; cursor: default; }
+.checkBtn svg[data-busy] { animation: calSpin .9s linear infinite; }
+@keyframes calSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .checkBtn svg[data-busy] { animation: none; } }
+.linksBtn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.checkMsg { font-size: 13px; color: var(--text-dim); }
+.check > .checkMsg:not(:empty) { margin-top: 8px; }
+.checkBad { color: var(--out); font-weight: 600; }
+.links { margin-top: 10px; padding: 14px 16px; border: 1px solid var(--glass-bd); border-radius: 16px; background: var(--glass); }
+.linksHelp { margin: 0 0 4px; color: var(--text-dim); font-size: 13.5px; line-height: 1.55; max-width: 65ch; }
+.linkRow { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid color-mix(in srgb, var(--surface-border) 60%, transparent); }
+.linksHelp + .linkRow { border-top: 0; }
+.linkRow:last-child { padding-bottom: 0; }
+.linkHead { display: flex; justify-content: space-between; gap: 12px; font-size: 14.5px; }
+.linkName { font-weight: 700; }
+.linkOn { color: #56c983; font-size: 13px; font-weight: 600; }
+.linkOff { color: var(--text-dim); font-size: 13px; }
+.linkField { display: flex; gap: 8px; }
+.linkField input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--surface-border); background: color-mix(in srgb, var(--bg) 55%, transparent); color: var(--text); font-size: 16px; }
+.linkField button { flex: 0 0 auto; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--surface-border); background: transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.linkField button:disabled { opacity: .5; cursor: default; }
+.checkBtn:focus-visible, .linksBtn:focus-visible, .linkField button:focus-visible, .linkField input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

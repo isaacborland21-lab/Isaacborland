@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import s from "./snowboard.module.css";
+import CalendarCheck from "./CalendarCheck";
 import {
   BOARD_DAYS,
   BoardData,
@@ -112,18 +113,14 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
   const crew = data?.crew ?? [];
   const sched = data?.sched ?? {};
 
-  const syncedLabel = useMemo(() => {
-    if (!data?.syncedAt) return "refreshes each morning";
-    const dt = new Date(data.syncedAt);
-    if (isNaN(dt.getTime())) return "refreshes each morning";
-    return (
-      "synced " +
-      dt.toLocaleDateString(undefined, { month: "short", day: "numeric" }) +
-      ", " +
-      dt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) +
-      " · refreshes each morning"
-    );
-  }, [data?.syncedAt]);
+  const lastUpdate = data?.syncedAt ? setWhen(data.syncedAt) : "";
+
+  /** Pull the board again after a calendar check. */
+  async function reload() {
+    const r = await fetch("/api/snow/board", { cache: "no-store" });
+    if (!r.ok) throw new Error("The calendars were checked, but the board didn’t reload. Refresh the page.");
+    setData((await r.json()) as BoardData);
+  }
 
   function cellClass(kind: string): string {
     if (kind === "out") return `${s.mk} ${s.out}`;
@@ -206,8 +203,16 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
       {/* ---------- heading ---------- */}
       <div className={s.bar}>
         <p className={s.secTitle}>Crew schedule &amp; 14-day forecast</p>
-        <span className={s.synced}>{syncedLabel}</span>
+        <span className={s.synced} data-testid="last-update">
+          {lastUpdate ? (
+            <>
+              Last calendar update: <b>{lastUpdate}</b> ·{" "}
+            </>
+          ) : null}
+          updates each morning
+        </span>
       </div>
+      {data?.canCheck ? <CalendarCheck crew={crew} onUpdated={reload} /> : null}
 
       {wxFailed ? (
         <div className={s.wxmsg}>
