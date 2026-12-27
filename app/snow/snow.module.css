@@ -630,26 +630,14 @@
   --glass-bd: rgba(255, 255, 255, 0.13);
   --display: "Space Grotesk", var(--sans, system-ui, sans-serif);
   position: relative;
-  isolation: isolate;
-  overflow: clip;
 }
+/* map buttons stay under the site's bottom bar */
+.snowSkin .mapWrap { isolation: isolate; }
 /* ambient lighting — soft aurora behind the board */
-.snowSkin::before {
-  content: "";
-  position: absolute;
-  inset: -30px -10px auto -10px;
-  height: 460px;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(360px 300px at 8% 0%, rgba(94, 198, 255, 0.20), transparent 68%),
-    radial-gradient(360px 320px at 98% 6%, rgba(55, 224, 200, 0.13), transparent 70%),
-    radial-gradient(420px 360px at 42% 30%, rgba(139, 156, 255, 0.11), transparent 72%);
-  filter: blur(6px);
-}
-@media (prefers-reduced-motion: reduce) { .snowSkin::before { filter: none; } }
+/* the ambient light behind this tab is .shell::before in globals.css, shared by every tab */
 
-/* frosted panels */
+/* glass panels — no backdrop-filter here: the Edit, plow-plan and photo pop-ups open from inside
+   these, and it would trap a position:fixed pop-up inside the panel instead of the screen */
 .snowSkin .box,
 .snowSkin .manage,
 .snowSkin .catalog,
@@ -659,8 +647,6 @@
 .snowSkin .statusRow {
   background: var(--glass);
   border: 1px solid var(--glass-bd);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
-  backdrop-filter: blur(16px) saturate(1.15);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 10px 30px rgba(3, 10, 22, 0.28);
 }
 .snowSkin .box { border-radius: 18px; }

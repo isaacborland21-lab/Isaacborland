@@ -141,7 +141,7 @@
 
 .subnav button.on {
   background: var(--accent);
-  color: #1a0f08;
+  color: var(--on-accent);
 }
 
 /* ---------- form controls ---------- */
@@ -208,7 +208,7 @@
   border: 0;
   border-radius: 12px;
   background: var(--accent);
-  color: #1a0f08;
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -250,7 +250,7 @@
   display: block;
   text-align: center;
   background: var(--accent);
-  color: #1a0f08;
+  color: var(--on-accent);
   border-radius: 16px;
   padding: 22px 12px;
   font-weight: 700;
@@ -710,3 +710,39 @@
 .addBtn.locked { opacity: 0.55; }
 .chosenPreview { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
 .chosenPreview img { width: 96px; height: 96px; object-fit: cover; border-radius: 10px; display: block; flex: none; }
+
+/* ---------- cold glass ----------
+   Fill + edge only, no backdrop blur: these lists can hold hundreds of rows
+   (slow on phones), and blur would trap the detail sheets inside a panel. */
+.title,
+.sheet h2,
+.chip b,
+.cardTitle {
+  font-family: var(--display);
+  letter-spacing: -0.01em;
+}
+.title { font-size: 24px; }
+
+.chip,
+.card,
+.subnav {
+  background: var(--glass);
+  border-color: var(--glass-bd);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.chip { border-radius: 14px; }
+.card { border-radius: 16px; }
+
+.subnav button.on,
+.btn:where(:not(.sec, .danger)),
+.photobtn:where(:not(.go, .reportPhoto)) {
+  background: linear-gradient(180deg, #74cfff, var(--accent));
+}
+
+.addBtn,
+.urgent { border-color: var(--glass-bd); }
+
+.sheet {
+  border-color: var(--glass-bd);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 24px 70px rgba(2, 8, 20, 0.6);
+}

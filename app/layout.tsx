@@ -13,7 +13,7 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#1d130c",
+  themeColor: "#08111f",
 };
 
 type Season = "fall" | "winter" | "spring" | "summer";
