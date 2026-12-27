@@ -530,7 +530,6 @@ function NewSpotForm({ board, onReload, say }: { board: Board; onReload: () => P
  *  a removable chip per person already on the route. Everyone on the route sees all of its spots. */
 function RouteAssigneePicker({ route, crew, onReload, say }: { route: DispatchRoute; crew: Crew[]; onReload: () => Promise<void>; say: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
-  const [pick, setPick] = useState("");
   const assignees = route.assignees ?? [];
   const current = new Set(assignees.map((a) => a.user_id));
   const available = crew.filter((c) => !current.has(c.id));
@@ -546,10 +545,9 @@ function RouteAssigneePicker({ route, crew, onReload, say }: { route: DispatchRo
       setBusy(false);
     }
   }
-  async function addPerson() {
-    const c = crew.find((x) => x.id === pick);
+  async function addPerson(id: string) {
+    const c = crew.find((x) => x.id === id);
     if (!c || current.has(c.id)) return;
-    setPick("");
     await save([...assignees, { user_id: c.id, name: c.name }]);
   }
 
@@ -570,22 +568,21 @@ function RouteAssigneePicker({ route, crew, onReload, say }: { route: DispatchRo
       )}
       <select
         className={s.addPersonSel}
-        value={pick}
+        value=""
         disabled={busy || available.length === 0}
-        onChange={(e) => setPick(e.target.value)}
+        onChange={(e) => {
+          if (e.target.value) void addPerson(e.target.value);
+        }}
         aria-label={`Add a person to ${route.name}`}
         data-testid="dispatch-route-addperson"
       >
-        <option value="">{available.length === 0 ? "Everyone's on this route" : "Add a person…"}</option>
+        <option value="">{busy ? "Adding…" : available.length === 0 ? "Everyone's on this route" : "Add a person…"}</option>
         {available.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}
           </option>
         ))}
       </select>
-      <button type="button" className={`${g.btn} ${g.sec} ${s.addPersonBtn}`} disabled={busy || !pick} onClick={() => void addPerson()} data-testid="dispatch-route-addbtn">
-        Add person
-      </button>
     </div>
   );
 }
