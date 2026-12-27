@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { SignIn, SignOutButton, UserButton, useUser } from "@clerk/nextjs";
 import AliveBackground from "../AliveBackground";
+import { PointerEffects } from "../motion";
 import { clerkAppearance } from "@/lib/clerkAppearance";
 import GraffitiTab from "../graffiti/GraffitiTab";
 import JobsTab from "../jobs/JobsTab";
@@ -156,6 +157,7 @@ export default function CrewPage() {
   return (
     <>
       <AliveBackground />
+      <PointerEffects />
       <main className="shell" style={{ paddingBottom: 48 }}>
         <header className="topbar" style={{ marginBottom: 20 }}>
           <div className="brand">

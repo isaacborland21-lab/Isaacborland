@@ -7,6 +7,7 @@ import b from "./snowboard.module.css";
 import { fmtDistance } from "@/lib/snow";
 import Dispatch from "./Dispatch";
 import SnowBoard from "./SnowBoard";
+import { TabInk } from "../motion";
 
 type SnowView = "dispatch" | "board";
 
@@ -73,6 +74,7 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
             >
               Crew &amp; weather
             </button>
+            <TabInk on={view} />
           </div>
           {isOwner && (
             <a className={g.linkbtn} href="/snow/invoice" data-testid="snow-invoicing-link" style={{ textDecoration: "none" }}>

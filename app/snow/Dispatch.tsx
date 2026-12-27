@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
+import { Caret, Expand, TabInk } from "../motion";
 import { LeafletNS, SAT_ATTRIBUTION, SAT_PLACES_URL, SAT_STREETS_URL, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
 import { fmtDistance, metersBetween } from "@/lib/snow";
 import { ErasePt, eraseLine, polygonHit } from "@/lib/planErase";
@@ -263,6 +264,7 @@ export default function Dispatch({
             <button type="button" className={view === "status" ? s.viewOn : ""} aria-pressed={view === "status"} onClick={() => setView("status")} data-testid="dispatch-view-status">
               Status
             </button>
+            <TabInk on={view} />
           </span>
           <button type="button" className={`${g.linkbtn} ${s.toolBtn}`} onClick={() => setMasterOpen(true)} data-testid="dispatch-master-open" aria-label="Master map" title="Master map">
             <MapIcon />
@@ -498,12 +500,12 @@ function NewSpotForm({ board, onReload, say }: { board: Board; onReload: () => P
   return (
     <div className={s.catalog}>
       <button type="button" className={s.catalogHead} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="dispatch-newspot-toggle">
-        <span className={s.locCaret} aria-hidden="true">
-          {open ? "▾" : "▸"}
+        <span className={s.locCaret}>
+          <Caret open={open} />
         </span>
         + Add a spot
       </button>
-      {open && (
+      <Expand open={open}>
         <div className={s.catalogBody}>
           <input className={s.spotName} maxLength={160} placeholder="Spot name (e.g. Warbler lot)" value={name} onChange={(e) => setName(e.target.value)} data-testid="dispatch-newspot-name" />
           <input className={s.spotName} maxLength={200} placeholder="Address (optional)" value={address} onChange={(e) => setAddress(e.target.value)} />
@@ -520,7 +522,7 @@ function NewSpotForm({ board, onReload, say }: { board: Board; onReload: () => P
             {busy ? "Adding…" : routeIds.length ? `Add to ${routeIds.length} route${routeIds.length === 1 ? "" : "s"}` : "Add to list"}
           </button>
         </div>
-      )}
+      </Expand>
     </div>
   );
 }
@@ -738,8 +740,8 @@ function LocationRow({
         }}
         data-testid="dispatch-loc-toggle"
       >
-        <span className={s.locCaret} aria-hidden="true">
-          {open ? "▾" : "▸"}
+        <span className={s.locCaret}>
+          <Caret open={open} />
         </span>
         <span className={`${s.stChip} ${statusClass[loc.status]}`}>{STATUS_LABEL[loc.status]}</span>
         <span className={s.locName}>{loc.name}</span>
@@ -767,7 +769,7 @@ function LocationRow({
         </span>
       </div>
 
-      {open && (
+      <Expand open={open}>
         <div className={s.locBody} data-testid="dispatch-loc-body">
           {loc.status === "in_progress" && loc.started_at && (
             <p className={s.locWho}>
@@ -803,7 +805,7 @@ function LocationRow({
             )}
           </div>
         </div>
-      )}
+      </Expand>
       {planOpen && <PlowPlanModal loc={loc} canEdit={false} dayType={dayType} here={here} say={say} onClose={() => setPlanOpen(false)} onSaved={() => {}} />}
     </div>
   );
@@ -1785,19 +1787,19 @@ function SpotsCatalog({ board, onReload, say }: { board: Board; onReload: () => 
   return (
     <div className={s.catalog} data-testid="dispatch-spots-catalog">
       <button type="button" className={s.catalogHead} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="dispatch-spots-toggle">
-        <span className={s.locCaret} aria-hidden="true">
-          {open ? "▾" : "▸"}
+        <span className={s.locCaret}>
+          <Caret open={open} />
         </span>
         All spots ({spots.length}){shared > 0 ? ` · ${shared} shared across routes` : ""}
       </button>
-      {open && (
+      <Expand open={open}>
         <div className={s.catalogBody}>
           <p className={s.progSub}>One row per spot. A spot can sit on several routes — they share one map and photos, but each route tracks its own status. Rename or delete here and it changes everywhere.</p>
           {spots.map((sp) => (
             <SpotRow key={sp.place_id} sp={sp} board={board} routeName={routeName} onReload={onReload} say={say} />
           ))}
         </div>
-      )}
+      </Expand>
     </div>
   );
 }
@@ -2073,7 +2075,7 @@ function RouteCard({
         </p>
       )}
 
-      {expanded && (
+      <Expand open={expanded}>
         <div className={s.locList}>
           {locs.map((l) => (
             <OwnerLocationRow key={l.id} loc={l} board={board} here={here} now={now} onReload={onReload} onPatch={onPatch} say={say} />
@@ -2125,7 +2127,7 @@ function RouteCard({
             </button>
           </div>
         </div>
-      )}
+      </Expand>
     </div>
   );
 }

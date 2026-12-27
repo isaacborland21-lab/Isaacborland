@@ -15,6 +15,7 @@ import { readUrl, writeUrl } from "@/lib/urlState";
 import { MergeCounts, MergeRecord, describeCounts } from "@/lib/accountMerge";
 import { APPROVE_ROLES, ROLES, ROLE_LABEL, Role, applyRole, isRole, isWaitingForAccess, roleOf } from "@/lib/roles";
 import AliveBackground from "./AliveBackground";
+import { PointerEffects, TabInk } from "./motion";
 import { DEFAULT_PLAN } from "./foodDefaults";
 
 const seasonLabels: Record<string, string> = {
@@ -1377,6 +1378,11 @@ export default function HomePage() {
   }
   // Safety net: a future tab not yet placed in a group still shows up.
   for (const t of tabs) if (!placed.has(t)) navItems.push({ kind: "tab", tab: t });
+  // Which way the content slides in: from the right when moving to a later tab, from the left when going back.
+  const tabOrder = navItems.flatMap((i) => (i.kind === "group" ? i.visible : [i.tab]));
+  const [slide, setSlide] = useState<{ tab: Tab; dir: "next" | "prev" | undefined }>({ tab: active, dir: undefined });
+  if (slide.tab !== active) setSlide({ tab: active, dir: tabOrder.indexOf(active) > tabOrder.indexOf(slide.tab) ? "next" : "prev" });
+
   const activeGroup = navItems.find((i): i is Extract<NavItem, { kind: "group" }> => i.kind === "group" && i.visible.includes(active)) ?? null;
 
   // Crew accounts never see the hub. Someone who has the graffiti (or snow removal, or sidewalks) tab but none of the real
@@ -1469,6 +1475,7 @@ export default function HomePage() {
     <>
       <AliveBackground />
       <WeatherEffects onWeatherChange={setWeather} />
+      <PointerEffects />
 
       <main className="shell">
         {preview && (
@@ -1639,6 +1646,7 @@ export default function HomePage() {
               <span>Dashboard</span>
             </a>
           )}
+          <TabInk on={activeGroup ? activeGroup.group.id : active} />
         </nav>
 
         {activeGroup && (
@@ -1654,10 +1662,11 @@ export default function HomePage() {
                 <span>{tab}</span>
               </button>
             ))}
+            <TabInk on={active} />
           </nav>
         )}
 
-        <div className="tab-content" key={active}>
+        <div className="tab-content" key={active} data-slide={slide.dir}>
           {usesContent && !content && !loadError && (
             <Card>
               <p style={{ fontFamily: sans, fontSize: 14, color: "var(--text-dim)", margin: 0 }}>Loading…</p>

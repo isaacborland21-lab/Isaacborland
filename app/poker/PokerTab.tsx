@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { TabInk, useFlip } from "../motion";
 
 // Poker night: a running money leaderboard for the group, a log of every night played,
 // and a chip calculator that splits a buy-in across five chip colors.
@@ -216,11 +217,12 @@ export default function PokerTab({ data, onSave }: { data: PokerContent; onSave:
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         {(["Leaderboard", "Nights", "Chips"] as View[]).map((v) => (
-          <button key={v} onClick={() => setView(v)} style={v === view ? primaryBtn : ghostBtn}>
+          <button key={v} aria-pressed={v === view} onClick={() => setView(v)} style={v === view ? primaryBtn : ghostBtn}>
             {v === "Chips" ? "Chip calculator" : v}
           </button>
         ))}
         {saving && <span style={{ ...dim, fontFamily: mono, fontSize: 12 }}>Saving…</span>}
+        <TabInk on={view} />
       </div>
       {error && (
         <Card>
@@ -235,6 +237,16 @@ export default function PokerTab({ data, onSave }: { data: PokerContent; onSave:
 }
 
 // ---------- leaderboard + roster ----------
+
+const SORTS = [
+  ["net", "Net"],
+  ["played", "Nights"],
+  ["wins", "Won"],
+  ["best", "Best"],
+  ["worst", "Worst"],
+  ["avg", "Avg / night"],
+] as const;
+type SortKey = (typeof SORTS)[number][0];
 
 function Leaderboard({
   data,
@@ -274,6 +286,13 @@ function Leaderboard({
       })
       .sort((a, b) => b.net - a.net || b.played - a.played);
   }, [data]);
+
+  // Tap a column to sort by it, tap again to flip. The # column always shows the standing by net.
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "net", dir: -1 });
+  const ranked = stats.map((s, i) => ({ ...s, rank: i, avg: s.played ? s.net / s.played : 0 }));
+  if (sort.key !== "net" || sort.dir !== -1) ranked.sort((a, b) => sort.dir * (a[sort.key] - b[sort.key]) || a.rank - b.rank);
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  useFlip(bodyRef, ranked.map((s) => s.id).join());
 
   async function addPlayer() {
     const name = newName.trim();
@@ -322,18 +341,27 @@ function Leaderboard({
                 <tr>
                   <th style={th}>#</th>
                   <th style={th}>Player</th>
-                  <th style={{ ...th, textAlign: "right" }}>Net</th>
-                  <th style={{ ...th, textAlign: "right" }}>Nights</th>
-                  <th style={{ ...th, textAlign: "right" }}>Won</th>
-                  <th style={{ ...th, textAlign: "right" }}>Best</th>
-                  <th style={{ ...th, textAlign: "right" }}>Worst</th>
-                  <th style={{ ...th, textAlign: "right" }}>Avg / night</th>
+                  {SORTS.map(([key, name]) => (
+                    <th key={key} style={{ ...th, textAlign: "right" }} aria-sort={sort.key === key ? (sort.dir === -1 ? "descending" : "ascending") : undefined}>
+                      <button
+                        type="button"
+                        className="sort-btn"
+                        data-on={sort.key === key || undefined}
+                        onClick={() => setSort((p) => ({ key, dir: p.key === key && p.dir === -1 ? 1 : -1 }))}
+                      >
+                        {name}
+                        <span className="sort-arrow" data-up={sort.key === key && sort.dir === 1 ? true : undefined} aria-hidden="true">
+                          ↓
+                        </span>
+                      </button>
+                    </th>
+                  ))}
                 </tr>
               </thead>
-              <tbody>
-                {stats.map((s, i) => (
-                  <tr key={s.id}>
-                    <td style={{ ...td, fontFamily: mono, color: "var(--text-dim)" }}>{i === 0 && s.net > 0 ? "♠" : i + 1}</td>
+              <tbody ref={bodyRef}>
+                {ranked.map((s) => (
+                  <tr key={s.id} data-flip={s.id}>
+                    <td style={{ ...td, fontFamily: mono, color: "var(--text-dim)" }}>{s.rank === 0 && s.net > 0 ? "♠" : s.rank + 1}</td>
                     <td style={{ ...td, fontWeight: 600 }}>{s.name}</td>
                     <td style={{ ...td, fontFamily: mono, textAlign: "right", color: netColor(s.net), fontWeight: 600 }}>{fmtSigned(s.net)}</td>
                     <td style={{ ...td, fontFamily: mono, textAlign: "right" }}>{s.played}</td>
@@ -353,7 +381,7 @@ function Leaderboard({
           </div>
         )}
         {data.players.length > 0 && (
-          <button style={{ ...primaryBtn, marginTop: 16 }} onClick={onNewNight}>
+          <button data-magnetic style={{ ...primaryBtn, marginTop: 16 }} onClick={onNewNight}>
             Log a night →
           </button>
         )}

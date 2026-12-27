@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { newId, Project, projectId, PROJECT_STATUSES, ProjectLink, safeUrl, todayISO } from "@/lib/projects";
 import { absoluteUrl, hrefFor } from "@/lib/urlState";
+import { Expand, MorphButton, useFlip } from "./motion";
 
 const mono = "'IBM Plex Mono', monospace";
 const sans = "'IBM Plex Sans', sans-serif";
@@ -514,6 +515,8 @@ function Suggestions({
     () => (items ?? []).filter((s) => s.status === "pending").sort((a, b) => b.votes - a.votes || (a.createdAt < b.createdAt ? 1 : -1)),
     [items]
   );
+  const pendingRef = useRef<HTMLDivElement>(null);
+  useFlip(pendingRef, pending.map((s) => s.id).join());
   const reviewed = useMemo(() => (items ?? []).filter((s) => s.status !== "pending"), [items]);
 
   const replace = (s: Suggestion) => setItems((prev) => (prev ?? []).map((x) => (x.id === s.id ? s : x)));
@@ -579,7 +582,7 @@ function Suggestions({
             placeholder="What would it do? Why would it be useful?"
             style={{ ...inputStyle, marginTop: 10, resize: "vertical" }}
           />
-          <button style={{ ...primaryBtn, marginTop: 12 }} disabled={busy === "submit" || !title.trim()} onClick={submit}>
+          <button data-magnetic style={{ ...primaryBtn, marginTop: 12 }} disabled={busy === "submit" || !title.trim()} onClick={submit}>
             {busy === "submit" ? "Sending…" : "Submit idea"}
           </button>
         </div>
@@ -589,8 +592,9 @@ function Suggestions({
           {loadError && <p style={errorStyle}>{loadError}</p>}
           {!items && !loadError && <p style={dimText}>Loading…</p>}
           {items && pending.length === 0 && <p style={dimText}>No open suggestions. Be the first.</p>}
+          <div ref={pendingRef} style={{ position: "relative" }}>
           {pending.map((s, i) => (
-            <div key={s.id} style={{ display: "flex", gap: 14, padding: "14px 0", borderTop: i === 0 ? "none" : "1px solid rgba(255,255,255,0.08)" }}>
+            <div key={s.id} data-flip={s.id} style={{ display: "flex", gap: 14, padding: "14px 0", borderTop: i === 0 ? "none" : "1px solid rgba(255,255,255,0.08)" }}>
               <button
                 className={s.voted ? "vote voted" : "vote"}
                 disabled={busy === s.id}
@@ -633,6 +637,7 @@ function Suggestions({
               </div>
             </div>
           ))}
+          </div>
 
           {reviewed.length > 0 && (
             <div style={{ marginTop: 14, borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: 12 }}>
@@ -749,14 +754,10 @@ export default function ProjectsTab({
         <h3 style={{ ...sectionTitle, fontSize: 20 }}>
           Projects <span style={{ ...dimText, fontSize: 14 }}>({projects.length})</span>
         </h3>
-        {editable && !creating && (
-          <button style={primaryBtn} onClick={() => setCreating(true)}>
-            + New project
-          </button>
-        )}
+        {editable && <MorphButton open={creating} label="New project" openLabel="Close" style={primaryBtn} onClick={() => setCreating((v) => !v)} />}
       </div>
 
-      {creating && (
+      <Expand open={creating}>
         <ProjectForm
           initial={{ id: "", name: "", status: "idea", summary: "", description: "", progress: 0, links: [], updates: [], createdAt: new Date().toISOString() }}
           saving={saving}
@@ -770,7 +771,7 @@ export default function ProjectsTab({
             }
           }}
         />
-      )}
+      </Expand>
 
       {projects.length === 0 && !creating && (
         <div className="card">

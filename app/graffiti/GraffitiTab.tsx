@@ -40,6 +40,7 @@ import {
   shrinkPhoto,
 } from "./clientUtil";
 import PatrolBar from "./PatrolBar";
+import { Count, TabInk } from "../motion";
 import { PATROL_ENABLED, crewColor } from "@/lib/patrol";
 import { readPhotoMeta } from "@/lib/exif";
 
@@ -241,19 +242,19 @@ export default function GraffitiTab({ isOwner, canInvoice = isOwner }: { isOwner
 
       <div className={styles.stats}>
         <div className={`${styles.chip} ${styles.cReported}`}>
-          <b>{stats.open}</b>
+          <b><Count value={stats.open} /></b>
           <span>Open</span>
         </div>
         <div className={`${styles.chip} ${styles.cProgress}`}>
-          <b>{stats.prog}</b>
+          <b><Count value={stats.prog} /></b>
           <span>Active</span>
         </div>
         <div className={`${styles.chip} ${styles.cRemoved}`}>
-          <b>{stats.done}</b>
+          <b><Count value={stats.done} /></b>
           <span>Removed</span>
         </div>
         <div className={styles.chip}>
-          <b>{stats.avg == null ? "-" : fmtDur(stats.avg)}</b>
+          <b>{stats.avg == null ? "-" : <Count value={stats.avg} format={fmtDur} />}</b>
           <span>Avg time</span>
         </div>
       </div>
@@ -282,6 +283,7 @@ export default function GraffitiTab({ isOwner, canInvoice = isOwner }: { isOwner
             {label}
           </button>
         ))}
+        <TabInk on={view} />
       </nav>
 
       <section hidden={view !== "list"} aria-label="Incident list">

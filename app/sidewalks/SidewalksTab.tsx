@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "../graffiti/graffiti.module.css";
 import extra from "./sidewalks.module.css";
+import { Count, TabInk } from "../motion";
 import { apiJson, lookupPlace, nearestStreet } from "../graffiti/clientUtil";
 import { Elapsed, errMsg } from "../graffiti/GraffitiTab";
 import { fmtDur, localDate } from "@/lib/graffiti";
@@ -171,19 +172,19 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
 
       <div className={styles.stats}>
         <div className={`${styles.chip} ${styles.cRemoved}`}>
-          <b>{stats.today}</b>
+          <b><Count value={stats.today} /></b>
           <span>Done today</span>
         </div>
         <div className={styles.chip}>
-          <b>{stats.properties}</b>
+          <b><Count value={stats.properties} /></b>
           <span>This period</span>
         </div>
         <div className={styles.chip}>
-          <b>{stats.sqft.toLocaleString("en-US")}</b>
+          <b><Count value={stats.sqft} format={(n) => n.toLocaleString("en-US")} /></b>
           <span>Sq ft (period)</span>
         </div>
         <div className={`${styles.chip} ${styles.cReported}`}>
-          <b>{stats.askedToLeave}</b>
+          <b><Count value={stats.askedToLeave} /></b>
           <span>Asked to leave</span>
         </div>
       </div>
@@ -200,6 +201,7 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
             {text}
           </button>
         ))}
+        <TabInk on={view} />
       </nav>
 
       <section hidden={view !== "log"} aria-label="Log a property">

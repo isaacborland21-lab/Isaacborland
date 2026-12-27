@@ -385,7 +385,7 @@ textarea:focus-visible {
   font-size: 15px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.25s ease, transform 0.15s ease;
+  transition: background 0.2s ease, color 0.2s ease, box-shadow 0.25s ease, scale 0.14s ease-out;
 }
 
 .tab svg {
@@ -397,10 +397,6 @@ textarea:focus-visible {
 .tab:hover {
   color: var(--text);
   background: rgba(255, 255, 255, 0.06);
-}
-
-.tab:active {
-  transform: scale(0.97);
 }
 
 .tab.active {
@@ -434,7 +430,7 @@ textarea:focus-visible {
   font-size: 14px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, scale 0.14s ease-out;
 }
 
 .subtab svg {
@@ -446,10 +442,6 @@ textarea:focus-visible {
 .subtab:hover {
   color: var(--text);
   border-color: rgba(255, 255, 255, 0.22);
-}
-
-.subtab:active {
-  transform: scale(0.97);
 }
 
 .subtab.active {
@@ -538,7 +530,7 @@ textarea:focus-visible {
   color: var(--text);
   text-decoration: none;
   cursor: pointer;
-  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.25s ease;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.25s ease, scale 0.14s ease-out;
 }
 
 .project-card:hover {
@@ -644,16 +636,12 @@ textarea:focus-visible {
   font-size: 13px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, scale 0.14s ease-out;
 }
 
 .vote:hover {
   color: var(--text);
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-}
-
-.vote:active {
-  transform: scale(0.94);
 }
 
 .vote.voted {
@@ -985,5 +973,291 @@ textarea:focus-visible {
   }
   .greeting {
     font-size: 30px;
+  }
+}
+
+/* =========================================================
+   Motion — styles for app/motion.tsx. Transform/opacity/clip-path only,
+   and transitions rather than keyframes for anything you can tap twice.
+   ========================================================= */
+
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+/* press: `scale` rather than `transform`, so it can't fight other movement */
+:where(.shell, .undo-toast) :where(button) {
+  transition: scale 0.14s var(--ease-out);
+}
+:where(.shell, .undo-toast) :is(button, a.tab):active:not(:disabled) {
+  scale: 0.96;
+}
+.shell .project-card:active {
+  scale: 0.985;
+}
+
+/* the pill that slides between tabs */
+:where([data-ink]) {
+  position: relative;
+}
+:where([data-ink]) > :where(:not(.tab-ink)) {
+  position: relative;
+  z-index: 1;
+}
+.tab-ink {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  pointer-events: none;
+  background: linear-gradient(180deg, #74cfff, var(--accent));
+  transition: clip-path 0.28s var(--ease-out);
+}
+.subtabs > .tab-ink {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+[data-ink] > .tab-ink {
+  visibility: visible;
+}
+.shell [data-ink] > :is([aria-current="page"], [aria-pressed="true"], [aria-selected="true"]) {
+  background: none !important;
+  box-shadow: none !important;
+}
+
+/* tab content arrives from the side you're heading toward */
+.tab-content[data-slide="next"] {
+  animation: slide-next 0.28s var(--ease-out);
+}
+.tab-content[data-slide="prev"] {
+  animation: slide-prev 0.28s var(--ease-out);
+}
+@keyframes slide-next {
+  from { opacity: 0; transform: translate3d(16px, 0, 0); }
+}
+@keyframes slide-prev {
+  from { opacity: 0; transform: translate3d(-16px, 0, 0); }
+}
+
+.caret {
+  display: inline-block;
+  transition: rotate 0.2s var(--ease-out);
+}
+.caret[data-open] {
+  rotate: 90deg;
+}
+
+/* + that turns into × */
+.morph-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.morph-btn svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  transition: rotate 0.22s var(--ease-out);
+}
+.morph-btn svg[data-open] {
+  rotate: 45deg;
+}
+
+.shell [data-magnetic] {
+  transition: translate 0.25s var(--ease-out), scale 0.14s var(--ease-out);
+}
+
+/* light that follows the mouse across a card */
+@property --lit {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --mx {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --my {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .shell .card {
+    background-image: radial-gradient(320px circle at var(--mx) var(--my), rgb(148 214 255 / calc(var(--lit) * 0.12)), transparent 70%);
+    transition: --lit 0.3s ease, transform 0.2s ease, border-color 0.2s ease, box-shadow 0.25s ease, scale 0.14s ease-out;
+  }
+}
+
+/* sortable column headings */
+.sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sort-btn[data-on] {
+  color: var(--accent);
+}
+.sort-arrow {
+  opacity: 0;
+  transition: rotate 0.2s var(--ease-out), opacity 0.2s ease;
+}
+.sort-btn[data-on] .sort-arrow {
+  opacity: 1;
+}
+.sort-arrow[data-up] {
+  rotate: 180deg;
+}
+
+/* drag to reorder */
+[data-flip]:not(tr) {
+  transition: transform 0.2s var(--ease-out);
+}
+[data-dragging] {
+  z-index: 2;
+  position: relative;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgba(3, 10, 22, 0.5);
+}
+.drag-handle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: -10px -10px -10px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  cursor: grab;
+  touch-action: none; /* a finger on the handle drags instead of scrolling */
+}
+.drag-handle:active {
+  cursor: grabbing;
+}
+.drag-handle svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+/* removed · undo */
+.undo-toast {
+  position: fixed;
+  z-index: 2000;
+  left: 50%;
+  bottom: 28px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 6px 6px 6px 16px;
+  overflow: hidden;
+  border: 1px solid var(--glass-bd);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 16px 40px rgba(2, 8, 20, 0.55);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  transform: translateX(-50%);
+  transition: transform 0.24s var(--ease-out), opacity 0.2s ease;
+}
+@starting-style {
+  .undo-toast { opacity: 0; transform: translate(-50%, 16px); }
+}
+.undo-toast[data-state="out"] {
+  opacity: 0;
+  transform: translate(-50%, 16px);
+}
+.undo-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.undo-toast button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.undo-toast svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: rotate 0.24s var(--ease-out);
+}
+.undo-toast button:active svg,
+.undo-toast[data-state="out"] button:focus svg {
+  rotate: -90deg;
+}
+.undo-time {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: undo-time linear forwards;
+}
+@keyframes undo-time {
+  to { transform: scaleX(0); }
+}
+@media (max-width: 720px) {
+  .undo-toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-ink,
+  .caret,
+  .morph-btn svg,
+  .sort-arrow,
+  .undo-toast svg,
+  [data-flip]:not(tr) {
+    transition: none;
+  }
+  .undo-toast,
+  .undo-toast[data-state="out"] {
+    transform: translateX(-50%);
+    transition: opacity 0.2s ease;
+  }
+  .shell .tab-content {
+    animation: none;
+  }
+  .shell :is(button, a.tab, .project-card):active:not(:disabled) {
+    scale: none;
   }
 }

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BATCHES, Batch, DEFAULT_PLAN, MealPlanData, PlanMeal } from "./foodDefaults";
 import { buildGroceryList, groceryListToText } from "@/lib/grocery";
+import { Caret, Expand, MorphButton, TabInk, UndoToast, useDragSort, useFlip } from "./motion";
 import { buildRefreshedPlan, openSlots, splitCounts, RefreshMode, WebIdea } from "@/lib/planRefresh";
 
 const mono = "'IBM Plex Mono', monospace";
@@ -95,6 +96,7 @@ function Pill({ label, on, onClick }: { label: string; on: boolean; onClick: () 
   return (
     <button
       onClick={onClick}
+      aria-pressed={on}
       style={{
         fontFamily: sans,
         fontSize: 13,
@@ -759,12 +761,8 @@ function Recipes({
 
   return (
     <>
-      {editable && !adding && (
-        <button style={{ ...linkBtn, marginBottom: 12 }} onClick={() => setAdding(true)}>
-          + Add recipe
-        </button>
-      )}
-      {adding && (
+      {editable && <MorphButton open={adding} label="Add recipe" openLabel="Close" style={{ ...ghostBtn, marginBottom: 12 }} onClick={() => setAdding((v) => !v)} />}
+      <Expand open={adding}>
         <RecipeForm
           initial={{ id: newId(), name: "", ingredients: "", steps: "" }}
           saving={saving}
@@ -773,7 +771,7 @@ function Recipes({
             if (await save([r, ...recipes])) setAdding(false);
           }}
         />
-      )}
+      </Expand>
 
       {recipes.length === 0 && !adding && (
         <p style={dimText}>{editable ? "No recipes yet. Add your first one." : "No recipes yet."}</p>
@@ -797,7 +795,7 @@ function Recipes({
                 onClick={() => setOpenId(openId === r.id ? null : r.id)}
                 style={{ background: "none", border: "none", padding: 0, cursor: "pointer", textAlign: "left", color: "var(--text)", fontFamily: sans, fontSize: 15, fontWeight: 600 }}
               >
-                {openId === r.id ? "▾ " : "▸ "}
+                <Caret open={openId === r.id} />{" "}
                 {r.name}
               </button>
               {editable && (
@@ -816,7 +814,7 @@ function Recipes({
                 </span>
               )}
             </div>
-            {openId === r.id && (
+            <Expand open={openId === r.id}>
               <div style={{ marginTop: 10, paddingLeft: 16 }}>
                 {r.source && (
                   <a
@@ -851,7 +849,7 @@ function Recipes({
                   </>
                 )}
               </div>
-            )}
+            </Expand>
           </div>
         )
       )}
@@ -874,6 +872,23 @@ function Todos({
 }) {
   const [text, setText] = useState("");
   const doneCount = todos.filter((t) => t.done).length;
+  const listRef = useRef<HTMLDivElement>(null);
+  const ids = todos.map((t) => t.id);
+  useFlip(listRef, ids.join());
+  const drag = useDragSort(listRef, ids, (order) => save(order.map((id) => todos.find((t) => t.id === id)!)), saving);
+  const [undo, setUndo] = useState<{ key: string; label: string; removed: { todo: Todo; index: number }[] } | null>(null);
+
+  async function removeWhere(gone: (t: Todo) => boolean) {
+    const removed = todos.map((todo, index) => ({ todo, index })).filter((x) => gone(x.todo));
+    const label = removed.length === 1 ? `Removed “${removed[0].todo.text}”` : `Removed ${removed.length} to-dos`;
+    if (await save(todos.filter((t) => !gone(t)))) setUndo({ key: newId(), label, removed });
+  }
+
+  function putBack(removed: { todo: Todo; index: number }[]) {
+    const next = [...todos];
+    for (const { todo, index } of removed) if (!next.some((t) => t.id === todo.id)) next.splice(index, 0, todo);
+    save(next);
+  }
 
   async function add() {
     const t = text.trim();
@@ -902,9 +917,11 @@ function Todos({
 
       {todos.length === 0 && <p style={dimText}>Nothing on the list.</p>}
 
+      <div ref={listRef} style={{ position: "relative" }}>
       {todos.map((t, i) => (
         <div
           key={t.id}
+          data-flip={t.id}
           style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: i === 0 ? "none" : "1px solid var(--surface-border)" }}
         >
           <input
@@ -929,19 +946,29 @@ function Todos({
             <button
               aria-label="Remove"
               style={{ ...linkBtn, color: "var(--text-dim)", fontSize: 16 }}
-              onClick={() => save(todos.filter((x) => x.id !== t.id))}
+              disabled={saving}
+              onClick={() => removeWhere((x) => x.id === t.id)}
             >
               ×
             </button>
           )}
+          {editable && todos.length > 1 && (
+            <button type="button" className="drag-handle" aria-label={`Move “${t.text}”. Drag, or use the up and down arrow keys.`} {...drag(t.id)}>
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3 5.5h10M3 10.5h10" />
+              </svg>
+            </button>
+          )}
         </div>
       ))}
+      </div>
 
       {editable && doneCount > 0 && (
-        <button style={{ ...linkBtn, marginTop: 12 }} onClick={() => save(todos.filter((x) => !x.done))}>
+        <button style={{ ...linkBtn, marginTop: 12 }} disabled={saving} onClick={() => removeWhere((x) => x.done)}>
           Clear {doneCount} completed
         </button>
       )}
+      {undo && <UndoToast key={undo.key} label={undo.label} busy={saving} onUndo={() => putBack(undo.removed)} onGone={() => setUndo(null)} />}
     </>
   );
 }
@@ -998,6 +1025,7 @@ export default function FoodTab({
             onClick={() => setSection(s)}
           />
         ))}
+        <TabInk on={section} />
       </div>
 
       {section === "Meal plan" && (

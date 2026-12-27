@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import styles from "../graffiti/graffiti.module.css";
 import extra from "./jobs.module.css";
+import { Count, TabInk } from "../motion";
 import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
 import { apiJson, lookupPlace, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg, fmtDate, fmtTime } from "../graffiti/GraffitiTab";
@@ -248,19 +249,19 @@ export default function JobsTab({ jtype, isOwner }: { jtype: JobType; isOwner: b
 
       <div className={styles.stats}>
         <div className={`${styles.chip} ${styles.cReported}`}>
-          <b>{stats.open}</b>
+          <b><Count value={stats.open} /></b>
           <span>Open</span>
         </div>
         <div className={`${styles.chip} ${styles.cProgress}`}>
-          <b>{stats.prog}</b>
+          <b><Count value={stats.prog} /></b>
           <span>Active</span>
         </div>
         <div className={`${styles.chip} ${styles.cRemoved}`}>
-          <b>{stats.done}</b>
+          <b><Count value={stats.done} /></b>
           <span>Done</span>
         </div>
         <div className={styles.chip}>
-          <b>{stats.avg == null ? "-" : fmtDur(stats.avg)}</b>
+          <b>{stats.avg == null ? "-" : <Count value={stats.avg} format={fmtDur} />}</b>
           <span>Avg time</span>
         </div>
       </div>
@@ -286,6 +287,7 @@ export default function JobsTab({ jtype, isOwner }: { jtype: JobType; isOwner: b
             {text}
           </button>
         ))}
+        <TabInk on={view} />
       </nav>
 
       <section hidden={view !== "list"} aria-label={`${label} list`}>
