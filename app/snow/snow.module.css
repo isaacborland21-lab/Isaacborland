@@ -611,3 +611,127 @@
 .assigneeX:hover { color: #ff8a80; }
 .addPersonSel { max-width: 280px; min-height: 40px; }
 .addPersonBtn { align-self: flex-start; }
+
+/* ============================================================
+   Cold-glass reskin — scoped to the Snow removal tab only.
+   Wrapper redefines tokens (ice accent, cool text, glass, display
+   font) so existing var()-based rules recolor, then a handful of
+   panels/tabs/chips get the frosted-glass treatment. No markup or
+   behavior changes. Winter base already runs deep navy.
+   ============================================================ */
+.snowSkin {
+  --accent: #5ec6ff;
+  --text: #eaf2fb;
+  --text-dim: #9db2d4;
+  --surface: #13223d;
+  --surface-border: rgba(255, 255, 255, 0.12);
+  --glass: rgba(255, 255, 255, 0.055);
+  --glass-2: rgba(255, 255, 255, 0.085);
+  --glass-bd: rgba(255, 255, 255, 0.13);
+  --display: "Space Grotesk", var(--sans, system-ui, sans-serif);
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+}
+/* ambient lighting — soft aurora behind the board */
+.snowSkin::before {
+  content: "";
+  position: absolute;
+  inset: -30px -10px auto -10px;
+  height: 460px;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(360px 300px at 8% 0%, rgba(94, 198, 255, 0.20), transparent 68%),
+    radial-gradient(360px 320px at 98% 6%, rgba(55, 224, 200, 0.13), transparent 70%),
+    radial-gradient(420px 360px at 42% 30%, rgba(139, 156, 255, 0.11), transparent 72%);
+  filter: blur(6px);
+}
+@media (prefers-reduced-motion: reduce) { .snowSkin::before { filter: none; } }
+
+/* frosted panels */
+.snowSkin .box,
+.snowSkin .manage,
+.snowSkin .catalog,
+.snowSkin .closest,
+.snowSkin .routeNotes,
+.snowSkin .addForm,
+.snowSkin .statusRow {
+  background: var(--glass);
+  border: 1px solid var(--glass-bd);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  backdrop-filter: blur(16px) saturate(1.15);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 10px 30px rgba(3, 10, 22, 0.28);
+}
+.snowSkin .box { border-radius: 18px; }
+.snowSkin .manage,
+.snowSkin .catalog { border-radius: 18px; }
+.snowSkin .closest { border-radius: 14px; }
+
+/* segmented tabs → glass track, ice active pill */
+.snowSkin .viewToggle {
+  background: var(--glass);
+  border: 1px solid var(--glass-bd);
+  border-radius: 14px;
+  padding: 4px;
+  gap: 4px;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.snowSkin .viewToggle button { border-radius: 10px; min-height: 40px; font-weight: 600; }
+.snowSkin .viewToggle button + button { border-left: 0; }
+.snowSkin .viewOn {
+  background: linear-gradient(180deg, #74cfff, var(--accent)) !important;
+  color: #06182b !important;
+  box-shadow: 0 2px 10px rgba(94, 198, 255, 0.35);
+}
+
+/* chips / pills on glass */
+.snowSkin .gps,
+.snowSkin .chip,
+.snowSkin .crewPill,
+.snowSkin .dayStatic,
+.snowSkin .timeChip {
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.snowSkin .gps { background: var(--glass); border: 1px solid var(--glass-bd); }
+.snowSkin .crewPill { background: var(--glass); }
+
+/* recolor the old hard-coded cornflower-blue tints to the ice accent */
+.snowSkin .routeOptOn,
+.snowSkin .crewChipOn { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.snowSkin .spotRouteChip,
+.snowSkin .timeLive { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+
+/* display type + tighter headings */
+.snowSkin .routeName,
+.snowSkin .routeCardName,
+.snowSkin .box h4,
+.snowSkin .routeTitle h4,
+.snowSkin .progNums,
+.snowSkin .statusCount,
+.snowSkin .pagerTitle,
+.snowSkin .modalHead h4 {
+  font-family: var(--display);
+  letter-spacing: -0.01em;
+}
+.snowSkin .routeName { font-size: 26px; }
+.snowSkin .sectionHead h3 { letter-spacing: 0.14em; }
+
+/* progress as an ice gradient */
+.snowSkin .progress div,
+.snowSkin .barDone {
+  background: linear-gradient(90deg, var(--accent), #37e0c8) !important;
+}
+.snowSkin .bar,
+.snowSkin .progress { background: rgba(255, 255, 255, 0.08); }
+
+/* assignee chips: glassier, ice-tinted (already accent-based) */
+.snowSkin .assigneeChip { -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+
+/* modal card: solid navy for form legibility, lifted edge */
+.snowSkin .modalCard {
+  border: 1px solid var(--glass-bd);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 24px 70px rgba(2, 8, 20, 0.6);
+}
