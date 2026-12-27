@@ -52,3 +52,10 @@ begin
     tz        = excluded.tz;
 end;
 $$;
+
+-- Postgres lets everyone run a new function by default, and this one is security definer, so it skips RLS:
+-- without this, anyone holding the project's public key could overwrite the schedule. Only the site's server
+-- (service_role) and the refresh task (which runs as the owner, postgres) may call it.
+-- Applied live via the snowday_replace_lock_down migration.
+revoke execute on function public.snowday_replace(date, int, text, jsonb, text[]) from public, anon, authenticated;
+grant execute on function public.snowday_replace(date, int, text, jsonb, text[]) to service_role;
