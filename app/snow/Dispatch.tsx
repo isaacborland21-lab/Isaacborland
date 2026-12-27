@@ -366,17 +366,18 @@ function StatusView({ active }: { active: boolean }) {
   if (!data) return <p className={s.progSub}>Loading…</p>;
   return (
     <div className={s.status}>
-      <StatusByPerson locations={data.locations} />
+      <StatusByPerson locations={data.locations} routes={data.routes} />
     </div>
   );
 }
 
-type PersonAgg = {
-  name: string;
-  current: { id: number; name: string; route: string; ms: number | null }[];
-  done: { id: number; name: string; route: string; ms: number | null }[];
-  todo: { id: number; name: string; route: string }[];
-};
+type PersonSpot = { id: number; name: string; status: StatusLoc["status"]; ms: number | null };
+type PersonRoute = { id: number; name: string; spots: PersonSpot[] };
+type PersonAgg = { name: string; routes: Map<number, PersonRoute>; working: boolean; done: number; doneMs: number };
+
+// One color per route, the same on every person's card. Green and amber are left out: they mean "now" and "to do" here.
+const ROUTE_COLORS = ["#5ec6ff", "#b9a3ff", "#ff9ec7", "#4fd6c4", "#ff9b85", "#c5e06a"];
+const SPOT_ORDER: Record<StatusLoc["status"], number> = { in_progress: 0, todo: 1, done: 2 };
 
 function durMs(a: string | null, b: number | string | null): number | null {
   if (!a) return null;
@@ -387,87 +388,84 @@ function durMs(a: string | null, b: number | string | null): number | null {
 }
 
 /**
- * Who's where: each person with the spot they're on now (live timer) and the spots they've finished and how
- * long each took. A spot is attributed to whoever finished it (done), whoever started it (in progress), or
- * whoever it's assigned to (not started). Spots with nobody land in "Unassigned".
+ * Who's where: each person's spots, grouped under the route they belong to: the one they're on now (live timer),
+ * what's left, then what's finished and how long it took. A spot is attributed to whoever finished it (done),
+ * whoever started it (in progress), or whoever it's assigned to (not started). Spots with nobody land in "Unassigned".
  */
-function StatusByPerson({ locations }: { locations: StatusLoc[] }) {
+function StatusByPerson({ locations, routes }: { locations: StatusLoc[]; routes: StatusRoute[] }) {
   const now = useNow(true);
+  const blank = (name: string): PersonAgg => ({ name, routes: new Map(), working: false, done: 0, doneMs: 0 });
   const people = new Map<string, PersonAgg>();
-  const get = (name: string) => people.get(name) ?? people.set(name, { name, current: [], done: [], todo: [] }).get(name)!;
-  const unassigned: PersonAgg = { name: "Unassigned", current: [], done: [], todo: [] };
+  const get = (name: string) => people.get(name) ?? people.set(name, blank(name)).get(name)!;
+  const unassigned = blank("Unassigned");
 
   for (const l of locations) {
+    const who =
+      l.status === "done" ? l.done_by_name || l.started_by_name || l.assigned_name : l.status === "in_progress" ? l.started_by_name || l.assigned_name : l.assigned_name;
+    const p = who ? get(who) : unassigned;
+    const ms = l.status === "done" ? durMs(l.started_at, l.done_at) : l.status === "in_progress" ? durMs(l.started_at, now) : null;
+    if (l.status === "in_progress") p.working = true;
     if (l.status === "done") {
-      const who = l.done_by_name || l.started_by_name || l.assigned_name;
-      (who ? get(who) : unassigned).done.push({ id: l.id, name: l.name, route: l.route_name, ms: durMs(l.started_at, l.done_at) });
-    } else if (l.status === "in_progress") {
-      const who = l.started_by_name || l.assigned_name;
-      (who ? get(who) : unassigned).current.push({ id: l.id, name: l.name, route: l.route_name, ms: durMs(l.started_at, now) });
-    } else {
-      const who = l.assigned_name;
-      (who ? get(who) : unassigned).todo.push({ id: l.id, name: l.name, route: l.route_name });
+      p.done++;
+      p.doneMs += ms ?? 0;
     }
+    const r = p.routes.get(l.route_id) ?? p.routes.set(l.route_id, { id: l.route_id, name: l.route_name, spots: [] }).get(l.route_id)!;
+    r.spots.push({ id: l.id, name: l.name, status: l.status, ms });
   }
 
-  const totalDone = (p: PersonAgg) => p.done.reduce((n, d) => n + (d.ms ?? 0), 0);
   // People actively on a spot first, then those with finished work, then by name.
-  const rows = Array.from(people.values()).sort((a, b) => (b.current.length ? 1 : 0) - (a.current.length ? 1 : 0) || b.done.length - a.done.length || a.name.localeCompare(b.name));
-  const hasUnassigned = unassigned.current.length > 0 || unassigned.done.length > 0 || unassigned.todo.length > 0;
+  const rows = Array.from(people.values()).sort((a, b) => (b.working ? 1 : 0) - (a.working ? 1 : 0) || b.done - a.done || a.name.localeCompare(b.name));
+  if (rows.length === 0 && unassigned.routes.size === 0) return <p className={s.progSub}>No one is working a route yet.</p>;
 
-  if (rows.length === 0 && !hasUnassigned) return <p className={s.progSub}>No one is working a route yet.</p>;
+  const place = new Map(routes.map((r, i) => [r.id, i]));
+  const isLive = (r: PersonRoute) => r.spots.some((x) => x.status === "in_progress");
 
   const card = (p: PersonAgg, key: string) => (
     <div key={key} className={s.statusRow} data-testid="status-person">
       <div className={s.statusHead}>
         <strong>{p.name}</strong>
         <span className={s.statusCount}>
-          {p.done.length} done{p.done.length > 0 ? ` · ${fmtDuration(totalDone(p))}` : ""}
+          {p.done} done{p.done > 0 ? ` · ${fmtDuration(p.doneMs)}` : ""}
         </span>
       </div>
-      {p.current.length > 0 && (
-        <div className={s.statusNowList}>
-          {p.current.map((c) => (
-            <div key={c.id} className={s.statusNow} data-testid="status-now">
-              <span className={s.statusNowDot} aria-hidden="true" />
-              <span className={s.statusNowSpot}>{c.name}</span>
-              <span className={s.statusNowRoute}>{c.route}</span>
-              <span className={s.statusNowTime}>{c.ms != null ? `${fmtDuration(c.ms)} so far` : "just started"}</span>
+      {Array.from(p.routes.values())
+        // the route they're on now first, then the usual route order
+        .sort((a, b) => (isLive(b) ? 1 : 0) - (isLive(a) ? 1 : 0) || (place.get(a.id) ?? 0) - (place.get(b.id) ?? 0))
+        .map((r) => (
+          <section
+            key={r.id}
+            className={s.statusRoute}
+            style={{ "--route": ROUTE_COLORS[(place.get(r.id) ?? 0) % ROUTE_COLORS.length] } as React.CSSProperties}
+            aria-label={r.name || "No route"}
+            data-testid="status-route"
+          >
+            <div className={s.statusRouteHead}>
+              <span className={s.statusRouteName}>{r.name || "No route"}</span>
+              <span className={s.statusRouteCount}>
+                {r.spots.filter((x) => x.status === "done").length} of {r.spots.length} done
+              </span>
             </div>
-          ))}
-        </div>
-      )}
-      {p.done.length > 0 && (
-        <ul className={s.statusHistory}>
-          {p.done.map((d) => (
-            <li key={d.id} className={s.statusHistItem}>
-              <span className={s.statusHistSpot}>{d.name}</span>
-              <span className={s.statusHistRoute}>{d.route}</span>
-              <span className={s.statusHistTime}>{d.ms != null ? fmtDuration(d.ms) : "—"}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {p.todo.length > 0 && (
-        <>
-          <div className={s.statusTodoCap}>Still to do</div>
-          <ul className={s.statusTodoList}>
-            {p.todo.map((t) => (
-              <li key={t.id} className={s.statusTodoItem}>
-                <span className={s.statusTodoSpot}>{t.name}</span>
-                <span className={s.statusHistRoute}>{t.route}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+            <ul className={s.statusSpots}>
+              {[...r.spots]
+                .sort((a, b) => SPOT_ORDER[a.status] - SPOT_ORDER[b.status])
+                .map((x) => (
+                  <li key={x.id} className={s.statusSpot} data-status={x.status} data-testid={x.status === "in_progress" ? "status-now" : undefined}>
+                    <span className={s.statusSpotName}>{x.name}</span>
+                    <span className={s.statusSpotState}>
+                      {x.status === "in_progress" ? (x.ms != null ? `${fmtDuration(x.ms)} so far` : "just started") : x.status === "todo" ? "To do" : x.ms != null ? `✓ ${fmtDuration(x.ms)}` : "✓ Done"}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          </section>
+        ))}
     </div>
   );
 
   return (
     <div className={s.statusList}>
       {rows.map((p, i) => card(p, "p" + i))}
-      {hasUnassigned && card(unassigned, "unassigned")}
+      {unassigned.routes.size > 0 && card(unassigned, "unassigned")}
     </div>
   );
 }
