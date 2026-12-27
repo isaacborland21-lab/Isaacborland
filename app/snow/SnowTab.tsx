@@ -52,7 +52,7 @@ export default function SnowTab({ isOwner, active = true }: { isOwner: boolean; 
           : { cls: s.gpsWarn, text: "Finding you…" };
 
   return (
-    <section className={g.root} data-testid="snow-tab">
+    <section className={`${g.root} ${s.snowSkin}`} data-testid="snow-tab">
       <div className={g.head}>
         <h2 className={g.title}>Snow removal</h2>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
