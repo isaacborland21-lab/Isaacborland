@@ -390,7 +390,9 @@ function durMs(a: string | null, b: number | string | null): number | null {
 /**
  * Who's where: each person's spots, grouped under the route they belong to: the one they're on now (live timer),
  * what's left, then what's finished and how long it took. A spot is attributed to whoever finished it (done),
- * whoever started it (in progress), or whoever it's assigned to (not started). Spots with nobody land in "Unassigned".
+ * whoever started it (in progress), or whoever it's assigned to (not started). A spot not started and not given to one
+ * person belongs to everyone on its route, so it shows on each of their cards. Only spots with nobody at all land in
+ * "Unassigned".
  */
 function StatusByPerson({ locations, routes }: { locations: StatusLoc[]; routes: StatusRoute[] }) {
   const now = useNow(true);
@@ -398,19 +400,30 @@ function StatusByPerson({ locations, routes }: { locations: StatusLoc[]; routes:
   const people = new Map<string, PersonAgg>();
   const get = (name: string) => people.get(name) ?? people.set(name, blank(name)).get(name)!;
   const unassigned = blank("Unassigned");
+  const routeOf = (p: PersonAgg, id: number, name: string) => p.routes.get(id) ?? p.routes.set(id, { id, name, spots: [] }).get(id)!;
+
+  // Everyone put on a route gets a card with that route on it, even when none of its spots are theirs right now.
+  const onRoute = new Map<number, string[]>();
+  for (const r of routes) {
+    const names = Array.from(new Set(r.assignees.map((a) => a.name || "Crew")));
+    onRoute.set(r.id, names);
+    for (const n of names) routeOf(get(n), r.id, r.name);
+  }
 
   for (const l of locations) {
     const who =
       l.status === "done" ? l.done_by_name || l.started_by_name || l.assigned_name : l.status === "in_progress" ? l.started_by_name || l.assigned_name : l.assigned_name;
-    const p = who ? get(who) : unassigned;
+    const names = who ? [who] : (onRoute.get(l.route_id) ?? []);
+    const owners = names.length > 0 ? names.map(get) : [unassigned];
     const ms = l.status === "done" ? durMs(l.started_at, l.done_at) : l.status === "in_progress" ? durMs(l.started_at, now) : null;
-    if (l.status === "in_progress") p.working = true;
-    if (l.status === "done") {
-      p.done++;
-      p.doneMs += ms ?? 0;
+    for (const p of owners) {
+      if (l.status === "in_progress") p.working = true;
+      if (l.status === "done") {
+        p.done++;
+        p.doneMs += ms ?? 0;
+      }
+      routeOf(p, l.route_id, l.route_name).spots.push({ id: l.id, name: l.name, status: l.status, ms });
     }
-    const r = p.routes.get(l.route_id) ?? p.routes.set(l.route_id, { id: l.route_id, name: l.route_name, spots: [] }).get(l.route_id)!;
-    r.spots.push({ id: l.id, name: l.name, status: l.status, ms });
   }
 
   // People actively on a spot first, then those with finished work, then by name.
@@ -442,7 +455,7 @@ function StatusByPerson({ locations, routes }: { locations: StatusLoc[]; routes:
             <div className={s.statusRouteHead}>
               <span className={s.statusRouteName}>{r.name || "No route"}</span>
               <span className={s.statusRouteCount}>
-                {r.spots.filter((x) => x.status === "done").length} of {r.spots.length} done
+                {r.spots.length > 0 ? `${r.spots.filter((x) => x.status === "done").length} of ${r.spots.length} done` : "Nothing left to do"}
               </span>
             </div>
             <ul className={s.statusSpots}>
