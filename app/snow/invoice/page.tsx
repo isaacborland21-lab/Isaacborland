@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import styles from "../../graffiti/invoice/invoice.module.css";
 import { apiJson } from "../../graffiti/clientUtil";
-import { BILL_MODE_LABEL, BillMode, NO_CLIENT, PricedLine, ROUND_CHOICES, SnowClient, clockOf, fmtMoney } from "@/lib/snowInvoice";
+import { BILL_MODE_LABEL, BillMode, NO_CLIENT, PricedLine, ROUND_CHOICES, SnowClient, clockOf, fmtMoney, isBilled } from "@/lib/snowInvoice";
 
 type Line = PricedLine & { day: string };
 type Invoice = { id: number; client_id: number | null; client_name: string; month: string; invoice_no: string; invoice_date: string; pushes: number; total_cents: number; line_ids: number[] };
@@ -19,7 +19,7 @@ type Data = {
   openMonths: string[];
   today: string;
 };
-type Spot = { id: number; name: string; address: string | null; client_id: number | null; price_cents: number | null; price_deep_cents: number | null; routes: string[] };
+type Spot = { id: number; name: string; address: string | null; client_id: number | null; price_cents: number | null; price_deep_cents: number | null; bill_with_id: number | null; routes: string[] };
 /** what the invoice sheet is showing: a client's open lines, "no client yet", or a sent invoice */
 type View = { kind: "client"; id: number } | { kind: "none" } | { kind: "sent"; id: number } | null;
 
@@ -114,7 +114,7 @@ export default function SnowInvoicePage() {
   const summary = useMemo(() => {
     const out = new Map<number | "none", { pushes: number; cents: number; warn: number }>();
     for (const l of data?.lines ?? []) {
-      if (l.invoice_id !== null || l.excluded) continue;
+      if (l.invoice_id !== null || !isBilled(l)) continue;
       const k = l.bill_client_id ?? "none";
       const t = out.get(k) ?? out.set(k, { pushes: 0, cents: 0, warn: 0 }).get(k)!;
       t.pushes++;
@@ -137,7 +137,7 @@ export default function SnowInvoicePage() {
 
   const sentInv = view?.kind === "sent" ? data?.invoices.find((i) => i.id === view.id) ?? null : null;
   const sheetClient = view?.kind === "client" ? data?.clients.find((c) => c.id === view.id) ?? null : sentInv?.client_id ? data?.clients.find((c) => c.id === sentInv.client_id) ?? null : null;
-  const sheetTotal = sheetLines.filter((l) => !l.excluded).reduce((s, l) => s + l.cents, 0);
+  const sheetTotal = sheetLines.filter(isBilled).reduce((s, l) => s + l.cents, 0);
 
   useEffect(() => {
     if (view?.kind === "client" && data) setInvNo(data.nextNos[String(view.id)] ?? "");
@@ -430,7 +430,8 @@ export default function SnowInvoicePage() {
                         </td>
                         <td>
                           {s.name}
-                          <span className={styles.sub}>{[s.address, s.routes.join(", ")].filter(Boolean).join(" · ")}</span>
+                          <span className={styles.sub}>{[s.address, s.routes.join(", ")].filter(Boolean).join(" \u00b7 ")}</span>
+                          {s.bill_with_id !== null && <span className={styles.sub}>Bills with {(spots ?? []).find((x) => x.id === s.bill_with_id)?.name}</span>}
                         </td>
                         <td>
                           <select
@@ -446,14 +447,14 @@ export default function SnowInvoicePage() {
                         <td className={styles.n}>
                           <PriceBox
                             cents={s.price_cents}
-                            disabled={busy}
+                            disabled={busy || s.bill_with_id !== null}
                             onSave={(v) => void act({ action: "spot_price", place_id: s.id, price: v })}
                           />
                         </td>
                         <td className={styles.n}>
                           <PriceBox
                             cents={s.price_deep_cents}
-                            disabled={busy}
+                            disabled={busy || s.bill_with_id !== null}
                             label={`4" plus price for ${s.name}`}
                             onSave={(v) => void act({ action: "spot_price", place_id: s.id, price: v, deep: true })}
                           />
@@ -469,6 +470,9 @@ export default function SnowInvoicePage() {
             </>
           )}
         </div>
+
+        {/* ---------- linked spots ---------- */}
+        <LinkedSpots spots={spots ?? []} busy={busy} onAct={act} />
 
         {data.invoices.length > 0 && (
           <div className={styles.panel}>
@@ -498,7 +502,7 @@ export default function SnowInvoicePage() {
           <div className={styles.panel} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
             <button type="button" className={styles.btn} onClick={() => window.print()}>Print / save as PDF</button>
             <a className={`${styles.btn} ${styles.sec}`} href={csvFor(view)} data-testid="snow-invoice-csv">Download spreadsheet</a>
-            {view.kind === "client" && sheetLines.some((l) => !l.excluded) && (
+            {view.kind === "client" && sheetLines.some(isBilled) && (
               <>
                 <label className={styles.fl}>Invoice #<input type="text" value={invNo} onChange={(e) => setInvNo(e.target.value)} /></label>
                 <label className={styles.fl}>Date<input type="date" value={invDate} onChange={(e) => setInvDate(e.target.value)} /></label>
@@ -540,6 +544,58 @@ export default function SnowInvoicePage() {
   );
 }
 
+/** Spots that are really one job: finishing any of them bills the main spot, once per day. */
+function LinkedSpots({ spots, busy, onAct }: { spots: Spot[]; busy: boolean; onAct: (body: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
+  const [main, setMain] = useState("");
+  const [other, setOther] = useState("");
+  const nameOf = (id: number | null) => spots.find((s) => s.id === id)?.name ?? "";
+  const label = (s: Spot) => `${s.name}${s.routes.length ? ` (${s.routes.join(", ")})` : ""}`;
+  const linked = spots.filter((s) => s.bill_with_id !== null);
+  const mains = new Set(linked.map((s) => s.bill_with_id));
+  return (
+    <div className={styles.panel} data-testid="snow-linked-spots">
+      <h2 style={{ margin: 0, fontSize: 18 }}>Linked spots</h2>
+      <p className={styles.sub} style={{ margin: "6px 0" }}>
+        For one job that is on the board as more than one spot. Whichever crew finishes first, it bills once per day at the main spot&apos;s client and price.
+      </p>
+      {linked.map((s) => (
+        <div key={s.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "6px 0", borderTop: "1px solid #d9dde2" }}>
+          <span><b>{nameOf(s.bill_with_id)}</b> also covers {label(s)}</span>
+          <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={busy} onClick={() => void onAct({ action: "spot_link", place_id: s.id, with_id: null }, `${s.name} bills on its own again.`)}>Unlink</button>
+        </div>
+      ))}
+      <div className={styles.grid2} style={{ marginTop: 8 }}>
+        <label className={styles.fl}>Main spot (its price is billed)
+          <select value={main} onChange={(e) => setMain(e.target.value)}>
+            <option value="">Pick a spot</option>
+            {spots.filter((s) => s.bill_with_id === null).map((s) => <option key={s.id} value={s.id}>{label(s)}</option>)}
+          </select>
+        </label>
+        <label className={styles.fl}>Also covers
+          <select value={other} onChange={(e) => setOther(e.target.value)}>
+            <option value="">Pick a spot</option>
+            {spots.filter((s) => s.bill_with_id === null && !mains.has(s.id) && String(s.id) !== main).map((s) => <option key={s.id} value={s.id}>{label(s)}</option>)}
+          </select>
+        </label>
+      </div>
+      <button
+        type="button"
+        className={styles.btn}
+        style={{ marginTop: 8 }}
+        disabled={busy || !main || !other || main === other}
+        onClick={async () => {
+          if (await onAct({ action: "spot_link", place_id: Number(other), with_id: Number(main) }, `${nameOf(Number(other))} now bills with ${nameOf(Number(main))}.`)) {
+            setMain("");
+            setOther("");
+          }
+        }}
+      >
+        Link
+      </button>
+    </div>
+  );
+}
+
 function PriceBox({ cents, disabled, onSave, label }: { cents: number | null; disabled: boolean; onSave: (v: string) => void; label?: string }) {
   const [v, setV] = useState(dollars(cents));
   useEffect(() => setV(dollars(cents)), [cents]);
@@ -573,7 +629,7 @@ function InvoiceSheet(p: {
   onAct: (body: Record<string, unknown>, ok?: string) => Promise<boolean>;
 }) {
   const { data, lines, client } = p;
-  const counted = lines.filter((l) => !l.excluded);
+  const counted = lines.filter(isBilled);
   return (
     <div className={styles.sheet} data-testid="snow-invoice-sheet">
       <div className={styles.head}>
@@ -615,14 +671,15 @@ function InvoiceSheet(p: {
           </thead>
           <tbody>
             {lines.map((l) => (
-              <tr key={l.id} className={l.excluded ? `${styles.off} ${styles.noprint}` : undefined} data-testid="snow-invoice-line">
+              <tr key={l.id} className={isBilled(l) ? undefined : `${styles.off} ${styles.noprint}`} data-testid="snow-invoice-line">
                 <td>{l.day}</td>
                 <td>
                   {l.place_name || l.description || "Snow removal"}
                   <span className={styles.sub}>
                     {[l.address, l.route_name, l.source === "manual" ? l.description : null].filter(Boolean).join(" · ")}
                   </span>
-                  {l.is_deep && <span className={styles.sub}>4&quot;+ storm</span>}
+                  {l.covered_by && <span className={styles.sub}>Linked: already billed that day as {l.covered_by}</span>}
+                  {l.is_deep && !l.covered_by && <span className={styles.sub}>4&quot;+ storm</span>}
                   {l.warn && <span className={`${styles.min} ${styles.noprint}`}>{l.warn}</span>}
                 </td>
                 <td>{l.done_by_name}</td>
@@ -631,7 +688,7 @@ function InvoiceSheet(p: {
                   {clockOf(l.done_at, data.tz)}
                   {l.minutes !== null && <span className={styles.sub}>{l.minutes} min{l.billed_minutes !== null && l.billed_minutes !== l.minutes ? `, billed ${l.billed_minutes}` : ""}</span>}
                 </td>
-                <td className={styles.n}>{l.excluded ? "no charge" : fmtMoney(l.cents)}</td>
+                <td className={styles.n}>{l.excluded ? "no charge" : l.covered_by ? "covered" : fmtMoney(l.cents)}</td>
                 {p.editable && (
                   <td className={styles.noprint}>
                     <LineControls line={l} active={p.active} busy={p.busy} onAct={p.onAct} />
@@ -679,7 +736,7 @@ function LineControls({ line, active, busy, onAct }: { line: Line; active: SnowC
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
       />
       <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-        <button
+        {!line.covered_by && <button
           type="button"
           className={`${styles.btn} ${styles.sec}`}
           disabled={busy}
@@ -687,7 +744,7 @@ function LineControls({ line, active, busy, onAct }: { line: Line; active: SnowC
           onClick={() => void onAct({ action: "line_set", id: line.id, deep: !line.is_deep })}
         >
           {line.is_deep ? 'Under 4"' : '4"+'}
-        </button>
+        </button>}
         <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={busy} onClick={() => void onAct({ action: "line_set", id: line.id, excluded: !line.excluded })}>
           {line.excluded ? "Charge it" : "No charge"}
         </button>

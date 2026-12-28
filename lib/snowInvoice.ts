@@ -11,6 +11,11 @@
 // marked 4"+ on the invoice (by itself or with its whole day) uses the 4"+ price of the spot or client instead, when one is set. Once a line is on a sent invoice, its
 // client and amount are frozen and it can't be changed until that invoice is undone.
 
+//
+// Linked spots: a spot can bill together with another one (the main spot). However many of them get finished,
+// by whichever crew, the group bills once per day, at the main spot's client and price. The first finish of the
+// day carries the charge; the others stay on the page as "covered" at $0. See priceLines.
+
 export const BILL_MODES = ["per_push", "hourly"] as const;
 export type BillMode = (typeof BILL_MODES)[number];
 export const BILL_MODE_LABEL: Record<BillMode, string> = { per_push: "Per push", hourly: "Per hour" };
@@ -64,6 +69,8 @@ export type Assignments = {
   placeClient: Map<number, number | null>;
   placePrice: Map<number, number | null>;
   placeDeepPrice: Map<number, number | null>;
+  /** linked spots only: every spot in a group (the main one too) -> the main spot */
+  placeGroup: Map<number, { id: number; name: string; address: string | null }>;
 };
 
 /**
@@ -83,6 +90,8 @@ export type PricedLine = BillingLineRow & {
   min_applied: boolean;
   /** 4"+ push */
   is_deep: boolean;
+  /** set when this push is already paid for by another push of its linked group that day: the main spot's name */
+  covered_by: string | null;
   cents: number;
   /** why the amount may be wrong (no rate, no start time ...) */
   warn: string | null;
@@ -114,6 +123,7 @@ export function priceLine(line: BillingLineRow, a: Assignments, clients: Map<num
       billed_minutes: null,
       min_applied: false,
       is_deep: isDeep(line),
+      covered_by: null,
       cents: line.billed_cents ?? 0,
       warn: null,
     };
@@ -162,8 +172,60 @@ export function priceLine(line: BillingLineRow, a: Assignments, clients: Map<num
     if (clientRate <= 0) warn = "No rate set";
     else if (minutes === null) warn = "No start time, billed the minimum";
   }
-  return { ...line, bill_client_id: clientId, client_from: from, minutes, billed_minutes: billed, min_applied: minApplied, is_deep: deep, cents, warn };
+  return { ...line, bill_client_id: clientId, client_from: from, minutes, billed_minutes: billed, min_applied: minApplied, is_deep: deep, covered_by: null, cents, warn };
 }
+
+/**
+ * Price a month of lines, billing each group of linked spots once per day. The push that carries the charge is one
+ * already on a sent invoice if there is one, else the first finish that isn't "no charge". It shows as the main
+ * spot, at the main spot's client and price. The rest are covered ($0), except a line with an amount typed on it,
+ * which always bills (a real second visit).
+ */
+export function priceLines(lines: BillingLineRow[], a: Assignments, clients: Map<number, SnowClient>, tz: string): PricedLine[] {
+  const keyOf = (l: BillingLineRow): string | null => {
+    const g = l.place_id !== null ? a.placeGroup.get(l.place_id) : undefined;
+    return g ? `${g.id} ${dayOf(l.done_at, tz)}` : null;
+  };
+  const beats = (x: BillingLineRow, y: BillingLineRow): boolean => {
+    const sent = (l: BillingLineRow) => l.invoice_id !== null && (l.billed_cents ?? 0) > 0;
+    if (sent(x) !== sent(y)) return sent(x);
+    const dx = Date.parse(x.done_at);
+    const dy = Date.parse(y.done_at);
+    return dx !== dy ? dx < dy : x.id < y.id;
+  };
+  const payer = new Map<string, BillingLineRow>();
+  for (const l of lines) {
+    const k = keyOf(l);
+    if (k === null || l.excluded) continue;
+    const cur = payer.get(k);
+    if (!cur || beats(l, cur)) payer.set(k, l);
+  }
+  const asMain = (l: BillingLineRow): PricedLine => {
+    const g = a.placeGroup.get(l.place_id!)!;
+    return { ...priceLine({ ...l, place_id: g.id, place_name: g.name, address: g.address }, a, clients), place_id: l.place_id };
+  };
+  return lines.map((l) => {
+    const k = keyOf(l);
+    if (k === null) return priceLine(l, a, clients);
+    const pay = payer.get(k);
+    if (!pay || pay.id === l.id || l.excluded) return asMain(l);
+    if (l.invoice_id !== null ? (l.billed_cents ?? 0) > 0 : l.amount_cents !== null) return asMain(l);
+    const main = asMain(pay);
+    return {
+      ...priceLine(l, a, clients),
+      // follows the push that pays for it, so the two are always on the same client's page
+      bill_client_id: l.invoice_id !== null ? l.billed_client_id : main.bill_client_id,
+      covered_by: a.placeGroup.get(l.place_id!)!.name,
+      billed_minutes: null,
+      min_applied: false,
+      cents: 0,
+      warn: null,
+    };
+  });
+}
+
+/** On the invoice the client sees: not "no charge", and not covered by a linked spot. */
+export const isBilled = (l: Pick<PricedLine, "excluded" | "covered_by">): boolean => !l.excluded && l.covered_by === null;
 
 // ---------- months (in the business's time zone) ----------
 
@@ -223,7 +285,7 @@ export function buildSnowCsv(
   let total = 0;
   let pushes = 0;
   for (const l of lines) {
-    if (l.excluded) continue;
+    if (!isBilled(l)) continue;
     pushes++;
     total += l.cents;
     rows.push([

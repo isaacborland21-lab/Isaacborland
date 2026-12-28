@@ -12,8 +12,9 @@ import {
   dayOf,
   dollarsToCents,
   isBillMode,
+  isBilled,
   monthOf,
-  priceLine,
+  priceLines,
   snowInvoiceNo,
 } from "@/lib/snowInvoice";
 import {
@@ -49,7 +50,7 @@ async function context(db: ReturnType<typeof getSupabaseAdmin>): Promise<Ctx> {
 
 async function pricedMonth(db: ReturnType<typeof getSupabaseAdmin>, month: string, ctx: Ctx): Promise<PricedLine[]> {
   const [lines, a] = await Promise.all([loadMonthLines(db, month, ctx.tz), loadAssignments(db)]);
-  return lines.map((l) => priceLine(l, a, ctx.byId));
+  return priceLines(lines, a, ctx.byId, ctx.tz);
 }
 
 /**
@@ -70,7 +71,7 @@ export async function GET(request: Request) {
 
     if (url.searchParams.get("format") === "spots") {
       const [places, locs, routes] = await Promise.all([
-        db.from("snow_dispatch_places").select("id, name, address, client_id, price_cents, price_deep_cents").order("name", { ascending: true }),
+        db.from("snow_dispatch_places").select("id, name, address, client_id, price_cents, price_deep_cents, bill_with_id").order("name", { ascending: true }),
         db.from("snow_dispatch_locations").select("place_id, route_id"),
         db.from("snow_dispatch_routes").select("id, name"),
       ]);
@@ -92,6 +93,7 @@ export async function GET(request: Request) {
           client_id: r.client_id === null ? null : Number(r.client_id),
           price_cents: r.price_cents === null ? null : Number(r.price_cents),
           price_deep_cents: r.price_deep_cents === null || r.price_deep_cents === undefined ? null : Number(r.price_deep_cents),
+          bill_with_id: r.bill_with_id === null || r.bill_with_id === undefined ? null : Number(r.bill_with_id),
           routes: routesOf.get(Number(r.id)) ?? [],
         };
       });
@@ -166,6 +168,7 @@ export async function GET(request: Request) {
  *   client_remove { id }                    deleted if never invoiced, otherwise hidden
  *   spot_client   { place_ids: [], client_id | null }
  *   spot_price    { place_id, price | "", deep? }  per-push price for one spot ("" = use the client's rate); deep = the 4"+ price
+ *   spot_link     { place_id, with_id | null }   bill this spot together with another one, once per day (null = on its own)
  *   day_deep      { date, deep }            mark every open push finished that day as a 4"+ storm (or not)
  *   line_set      { id, client_id?, amount?, excluded?, deep? }   only lines not on a sent invoice
  *   line_add      { date, client_id, place_name, description, amount }
@@ -266,6 +269,27 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true });
       }
 
+      case "spot_link": {
+        const id = idOf(body.place_id);
+        if (!id) return fail("Bad spot.", 400);
+        const withId = body.with_id === null ? null : idOf(body.with_id);
+        if (body.with_id !== null && withId === null) return fail("Pick the spot to link to.", 400);
+        if (withId !== null) {
+          if (withId === id) return fail("Pick two different spots.", 400);
+          const cur = await db.from("snow_dispatch_places").select("id, bill_with_id").or(`id.in.(${id},${withId}),bill_with_id.eq.${id}`);
+          if (cur.error) return invoiceDbError(cur.error.message);
+          const rows = (cur.data ?? []) as Record<string, unknown>[];
+          const main = rows.find((r) => Number(r.id) === withId);
+          if (!main || !rows.some((r) => Number(r.id) === id)) return fail("That spot no longer exists.", 404);
+          // one level only: everything in a group points straight at its main spot
+          if (main.bill_with_id !== null) return fail("That spot already bills with another one. Link to the main spot instead.", 409);
+          if (rows.some((r) => Number(r.bill_with_id) === id)) return fail("Other spots bill with this one. Unlink them first.", 409);
+        }
+        const up = await db.from("snow_dispatch_places").update({ bill_with_id: withId }).eq("id", id).select("id").single();
+        if (up.error) return invoiceDbError(up.error.message);
+        return NextResponse.json({ ok: true });
+      }
+
       case "line_set": {
         const id = idOf(body.id);
         if (!id) return fail("Bad line.", 400);
@@ -347,7 +371,9 @@ export async function POST(request: Request) {
         if (!client) return fail("Pick a client.", 400);
         const [lines, invoices] = await Promise.all([pricedMonth(db, month, ctx), loadInvoices(db)]);
         const open = lines.filter((l) => l.invoice_id === null && l.bill_client_id === client.id && !l.excluded);
-        if (open.length === 0) return fail(`Nothing open for ${client.name} that month.`, 400);
+        // covered pushes are frozen with the invoice too (at $0), but they don't count as pushes
+        const billed = open.filter(isBilled);
+        if (billed.length === 0) return fail(`Nothing open for ${client.name} that month.`, 400);
         const unpriced = open.filter((l) => l.warn === "No rate set");
         if (unpriced.length > 0) return fail(`Set ${client.name}'s rate (or a price on those spots) first: ${unpriced.length} push${unpriced.length === 1 ? " has" : "es have"} no price.`, 400);
         const invoiceNo = text(body.invoice_no, 40) ?? snowInvoiceNo(month, client.name, invoices.map((i) => i.invoice_no));
@@ -364,7 +390,7 @@ export async function POST(request: Request) {
             invoice_date: date,
             invoiced_at: now,
             invoiced_by: who.userId,
-            pushes: open.length,
+            pushes: billed.length,
             total_cents: total,
             line_ids: open.map((l) => l.id),
           })
@@ -383,7 +409,7 @@ export async function POST(request: Request) {
             return invoiceDbError(up.error.message);
           }
         }
-        return NextResponse.json({ ok: true, id: invId, invoice_no: invoiceNo, total_cents: total, pushes: open.length });
+        return NextResponse.json({ ok: true, id: invId, invoice_no: invoiceNo, total_cents: total, pushes: billed.length });
       }
 
       case "unmark": {

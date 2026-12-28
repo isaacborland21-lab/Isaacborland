@@ -75,6 +75,10 @@ alter table public.snow_dispatch_places add column if not exists price_deep_cent
 alter table public.snow_clients add column if not exists rate_deep_cents integer check (rate_deep_cents is null or rate_deep_cents >= 0);
 alter table public.snow_billing_lines add column if not exists deep boolean;
 
+-- Linked spots (added later): this spot bills together with another one, once per day, at that spot's client and
+-- price. Null = bills on its own. Safe to re-run.
+alter table public.snow_dispatch_places add column if not exists bill_with_id bigint references public.snow_dispatch_places (id) on delete set null check (bill_with_id is null or bill_with_id <> id);
+
 -- Only the server (service role) touches these; nobody gets direct access from the browser.
 alter table public.snow_clients        enable row level security;
 alter table public.snow_invoices       enable row level security;
