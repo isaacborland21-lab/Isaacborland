@@ -20,6 +20,10 @@ export const MAX_SQFT = 1_000_000;
 export const MAX_VISIT_MIN = 16 * 60;
 export const MAX_DAYS_BACK = 366;
 
+/** One photo beyond before / after. `at` = when it was added. */
+export type SidewalkPhoto = { id: number; name: string; at: string; by: string | null };
+export const MAX_MORE_PHOTOS = 30;
+
 export type Sidewalk = {
   id: number;
   status: SidewalkStatus;
@@ -41,6 +45,8 @@ export type Sidewalk = {
   /** Photo file names in the private bucket (see /api/sidewalks/photo/[name]). */
   before_photo: string | null;
   after_photo: string | null;
+  /** Extra photos, oldest first. */
+  photos: SidewalkPhoto[];
   created_at: string;
   created_by_name: string | null;
   done_by_name: string | null;
@@ -344,7 +350,9 @@ export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string)
   if (!area.ok) return area;
   const yn = parseYesNo(fields.asked_to_leave);
   if (!yn.ok) return yn;
-  const missing = missingForDone({ sqft: area.sqft, asked_to_leave: yn.value });
+  // asked to leave before anything was cleared: 0 square feet, not a missing answer
+  const sqft = area.sqft ?? (yn.value === true ? 0 : null);
+  const missing = missingForDone({ sqft, asked_to_leave: yn.value });
   if (missing.length) return { ok: false, error: needMsg(missing) };
   return {
     ok: true,
@@ -355,7 +363,7 @@ export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string)
       work_date: day.day,
       arrived_at: t.arrived_at,
       left_at: t.left_at,
-      sqft: area.sqft,
+      sqft,
       sections: area.sections,
       asked_to_leave: yn.value,
       notes,
@@ -492,6 +500,9 @@ export function computeSidewalkUpdate(row: CurrentSidewalk, fields: Fields, nowM
   }
 
   if (status === "done") {
+    // asked to leave before anything was cleared: 0 square feet, not a missing answer
+    const asked = patch.asked_to_leave !== undefined ? patch.asked_to_leave : row.asked_to_leave;
+    if (asked === true && (patch.sqft !== undefined ? patch.sqft : row.sqft) === null) patch.sqft = 0;
     const missing = missingForDone({
       sqft: patch.sqft !== undefined ? patch.sqft : row.sqft,
       asked_to_leave: patch.asked_to_leave !== undefined ? patch.asked_to_leave : row.asked_to_leave,
@@ -745,6 +756,7 @@ export function buildSidewalkKml(
         r.notes ? `Notes: ${r.notes}` : "",
         r.before_photo ? `Before photo: ${url(r.before_photo)}` : "",
         r.after_photo ? `After photo: ${url(r.after_photo)}` : "",
+        r.photos.length ? `Extra photos: ${r.photos.map((p) => url(p.name)).join(" ")}` : "",
       ]
         .filter(Boolean)
         .join("\n");
@@ -760,8 +772,9 @@ export function buildSidewalkKml(
       ["Done by", Array.from(new Set(visits.map((r) => r.done_by_name || r.created_by_name || "").filter(Boolean))).join(", ")],
       ["Before photo", links((r) => r.before_photo)],
       ["After photo", links((r) => r.after_photo)],
+      ["Extra photos", visits.flatMap((r) => r.photos.map((p) => url(p.name))).join(" ")],
     ];
-    const media = visits.flatMap((r) => [url(r.before_photo), url(r.after_photo)]).filter(Boolean).join(" ");
+    const media = visits.flatMap((r) => [url(r.before_photo), url(r.after_photo), ...r.photos.map((p) => url(p.name))]).filter(Boolean).join(" ");
     marks.push(
       [
         "    <Placemark>",

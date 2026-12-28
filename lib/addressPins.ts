@@ -2,7 +2,8 @@ import { addressKey } from "@/lib/sidewalks";
 
 // Turns typed property addresses into map spots for the Google My Maps file. Pins go by the address alone, never by
 // where the phone or the photos were. Uses the US Census address finder: free, no key, a whole list in one request.
-// It only gets the street addresses (no names, notes or photos). Server only.
+// Whatever it doesn't know (it lacks some streets) is then asked of OpenStreetMap, one at a time.
+// They only get the street addresses (no names, notes or photos). Server only.
 
 export type LatLng = { lat: number; lng: number };
 type Line = { street: string; city: string; state: string; zip: string };
@@ -46,6 +47,31 @@ export function readMatches(csv: string, lines: Line[]): Map<number, LatLng> {
   return out;
 }
 
+/** OpenStreetMap's answer -> a spot. Only an exact house number in Montana is trusted, never "somewhere on that street". */
+export function readOsm(json: unknown, line: Line): LatLng | null {
+  const want = /^\d+\w*/.exec(line.street)?.[0].toLowerCase();
+  const hits = (Array.isArray(json) ? json : []) as { lat?: string; lon?: string; address?: Record<string, string> }[];
+  const hit = hits.find((h) => want && h.address?.house_number?.toLowerCase() === want && h.address?.state === "Montana");
+  const lat = Number(hit?.lat);
+  const lng = Number(hit?.lon);
+  return hit && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+}
+
+async function askOsm(line: Line): Promise<LatLng | null> {
+  const q = new URLSearchParams({ format: "jsonv2", addressdetails: "1", limit: "5", countrycodes: "us", street: line.street, city: line.city, state: "Montana" });
+  if (line.zip) q.set("postalcode", line.zip);
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?${q}`, {
+      headers: { "User-Agent": "sidewalk-map-export/1.0" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+    });
+    return res.ok ? readOsm(await res.json(), line) : null;
+  } catch {
+    return null; // the export lists it as not found
+  }
+}
+
 /** Map spots for a list of typed addresses, by propertyKey. Addresses that can't be found are simply not in the map. */
 export async function findAddresses(addresses: string[]): Promise<Map<string, LatLng>> {
   const byKey = new Map<string, Line>();
@@ -54,6 +80,7 @@ export async function findAddresses(addresses: string[]): Promise<Map<string, La
   const lines = Array.from(byKey.values());
   const found = new Map<string, LatLng>();
   if (lines.length === 0) return found;
+  const stopAt = Date.now() + 50_000; // the export has 60 seconds in all
   const cell = (v: string) => `"${v.replace(/[\r\n]+/g, " ").replace(/"/g, "")}"`;
   const csv = lines.map((l, i) => [String(i), cell(l.street), cell(l.city), l.state, l.zip].join(",")).join("\n") + "\n";
   const form = new FormData();
@@ -63,9 +90,15 @@ export async function findAddresses(addresses: string[]): Promise<Map<string, La
     method: "POST",
     body: form,
     cache: "no-store",
-    signal: AbortSignal.timeout(50_000),
+    signal: AbortSignal.timeout(40_000),
   });
   if (!res.ok) throw new Error(`Address finder answered ${res.status}.`);
   readMatches(await res.text(), lines).forEach((spot, i) => found.set(keys[i], spot));
+  for (let i = 0; i < lines.length && Date.now() < stopAt - 6_000; i++) {
+    if (found.has(keys[i])) continue;
+    const spot = await askOsm(lines[i]);
+    if (spot) found.set(keys[i], spot);
+    await new Promise((r) => setTimeout(r, 1_000)); // OpenStreetMap allows one question a second
+  }
   return found;
 }
