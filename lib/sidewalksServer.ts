@@ -2,12 +2,12 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/currentUser";
 import { Db, fail, loadSettings } from "@/lib/graffitiServer";
-import { Sidewalk, canReportSidewalks, canUseSidewalks } from "@/lib/sidewalks";
+import { Sidewalk, SidewalkPhoto, canReportSidewalks, canUseSidewalks } from "@/lib/sidewalks";
 
 // Server-only helpers for the Delinquent sidewalks API routes. Never import from a client component.
 
 export const SIDEWALK_COLS =
-  "id, status, address, lat, lng, work_date, arrived_at, left_at, breaks, sqft, sections, asked_to_leave, notes, before_photo, after_photo, created_at, created_by, created_by_name, done_by_name";
+  "id, status, address, lat, lng, work_date, arrived_at, left_at, breaks, sqft, sections, asked_to_leave, notes, before_photo, after_photo, created_at, created_by, created_by_name, done_by_name, sidewalk_photos(id, name, added_by_name, created_at)";
 
 export type SidewalkWho = { userId: string; owner: boolean; name: string; /** may open the period report */ canReport: boolean };
 
@@ -30,9 +30,19 @@ export async function loadTz(db: Db): Promise<string> {
   }
 }
 
+type PhotoRow = { id: number | string; name: string; added_by_name: string | null; created_at: string };
+const toPhotos = (rows: unknown): SidewalkPhoto[] =>
+  (Array.isArray(rows) ? (rows as PhotoRow[]) : []).map((p) => ({ id: Number(p.id), name: p.name, at: p.created_at, by: p.added_by_name })).sort((a, b) => a.id - b.id);
+
+/** The extra photos of one property, oldest first. */
+export async function loadMorePhotos(db: Db, jobId: number): Promise<{ photos: SidewalkPhoto[]; error: string | null }> {
+  const { data, error } = await db.from("sidewalk_photos").select("id, name, added_by_name, created_at").eq("job_id", jobId);
+  return { photos: toPhotos(data), error: error?.message ?? null };
+}
+
 /** A database row -> what the browser gets. */
 export function toSidewalk(row: Record<string, unknown>, userId: string): Sidewalk {
-  const { created_by, ...rest } = row as Record<string, unknown> & { created_by?: string };
+  const { created_by, sidewalk_photos, ...rest } = row as Record<string, unknown> & { created_by?: string };
   const r = rest as unknown as Sidewalk;
   return {
     ...r,
@@ -44,6 +54,7 @@ export function toSidewalk(row: Record<string, unknown>, userId: string): Sidewa
     breaks: Array.isArray(r.breaks) && r.breaks.length > 0 ? r.breaks.map((b) => ({ out: String(b.out), back: b.back ? String(b.back) : null })) : null,
     before_photo: r.before_photo ?? null,
     after_photo: r.after_photo ?? null,
+    photos: toPhotos(sidewalk_photos),
     work_date: String(r.work_date).slice(0, 10),
     mine: created_by === userId,
   };
@@ -51,7 +62,7 @@ export function toSidewalk(row: Record<string, unknown>, userId: string): Sidewa
 
 /** A friendlier message when the table hasn't been created yet. */
 export function dbError(message: string): NextResponse {
-  if (/sidewalk_jobs/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
+  if (/sidewalk_(jobs|photos|invoices)/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
     return fail("The sidewalks table isn't set up yet. Run supabase/sidewalks.sql in the Supabase SQL editor.", 500);
   }
   return fail(message, 500);

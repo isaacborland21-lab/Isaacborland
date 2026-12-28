@@ -12,13 +12,11 @@ export async function GET(_request: Request, { params }: { params: { sig: string
 
   const db = getSupabaseAdmin();
   // belt and braces: only photos that belong to a sidewalk property, never graffiti or job photos
-  const { data: owner } = await db
-    .from("sidewalk_jobs")
-    .select("id")
-    .or(`before_photo.eq."${params.name}",after_photo.eq."${params.name}"`)
-    .limit(1)
-    .maybeSingle();
-  if (!owner) return fail("Not found.", 404);
+  const [job, extra] = await Promise.all([
+    db.from("sidewalk_jobs").select("id").or(`before_photo.eq."${params.name}",after_photo.eq."${params.name}"`).limit(1).maybeSingle(),
+    db.from("sidewalk_photos").select("id").eq("name", params.name).limit(1).maybeSingle(),
+  ]);
+  if (!job.data && !extra.data) return fail("Not found.", 404);
 
   const { data, error } = await db.storage.from(BUCKET).download(params.name);
   if (error || !data) return fail("Not found.", 404);
