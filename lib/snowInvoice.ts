@@ -7,7 +7,8 @@
 //      for several clients), else
 //   3. nobody yet ("No client yet" on the page).
 // The amount works the same way: a fixed amount typed on the line, else the spot's per-push price, else the
-// client's rate (per push, or per hour with a minimum and rounding). Once a line is on a sent invoice, its
+// client's rate (per push, or per hour with a minimum and rounding). Every push starts as under 4"; one
+// marked 4"+ on the invoice (by itself or with its whole day) uses the 4"+ price of the spot or client instead, when one is set. Once a line is on a sent invoice, its
 // client and amount are frozen and it can't be changed until that invoice is undone.
 
 export const BILL_MODES = ["per_push", "hourly"] as const;
@@ -24,6 +25,8 @@ export type SnowClient = {
   bill_to: string | null;
   bill_mode: BillMode;
   rate_cents: number;
+  /** 4"+ storms: per push, or per hour; null = same as rate_cents */
+  rate_deep_cents: number | null;
   min_minutes: number;
   round_to: number;
   notes: string | null;
@@ -48,6 +51,8 @@ export type BillingLineRow = {
   description: string | null;
   client_id: number | null;
   amount_cents: number | null;
+  /** 4"+ push: only true when marked by hand; null or false = under 4" */
+  deep: boolean | null;
   excluded: boolean;
   invoice_id: number | null;
   billed_cents: number | null;
@@ -58,7 +63,14 @@ export type BillingLineRow = {
 export type Assignments = {
   placeClient: Map<number, number | null>;
   placePrice: Map<number, number | null>;
+  placeDeepPrice: Map<number, number | null>;
 };
+
+/**
+ * Was this push a 4"+ storm? Only when marked by hand. The board's storm type (snow_type) is ignored on purpose:
+ * its picker is hidden, so it can sit on 4"+ for weeks and would overbill every push.
+ */
+export const isDeep = (l: { deep: boolean | null }) => l.deep === true;
 
 /** A line with its client and amount worked out. */
 export type PricedLine = BillingLineRow & {
@@ -69,6 +81,8 @@ export type PricedLine = BillingLineRow & {
   minutes: number | null;
   billed_minutes: number | null;
   min_applied: boolean;
+  /** 4"+ push */
+  is_deep: boolean;
   cents: number;
   /** why the amount may be wrong (no rate, no start time ...) */
   warn: string | null;
@@ -99,6 +113,7 @@ export function priceLine(line: BillingLineRow, a: Assignments, clients: Map<num
       minutes,
       billed_minutes: null,
       min_applied: false,
+      is_deep: isDeep(line),
       cents: line.billed_cents ?? 0,
       warn: null,
     };
@@ -118,27 +133,36 @@ export function priceLine(line: BillingLineRow, a: Assignments, clients: Map<num
   let billed: number | null = null;
   let minApplied = false;
   let warn: string | null = null;
+  const deep = isDeep(line);
   const spotPrice = line.place_id !== null ? a.placePrice.get(line.place_id) ?? null : null;
+  const spotDeep = line.place_id !== null ? a.placeDeepPrice.get(line.place_id) ?? null : null;
+  const clientRate = client ? (deep && client.rate_deep_cents !== null ? client.rate_deep_cents : client.rate_cents) : 0;
   if (line.excluded) {
     cents = 0;
   } else if (line.amount_cents !== null) {
     cents = line.amount_cents;
+  } else if (deep && spotDeep !== null) {
+    cents = spotDeep;
+  } else if (deep && client && client.bill_mode === "per_push" && client.rate_deep_cents !== null) {
+    cents = client.rate_deep_cents;
   } else if (spotPrice !== null) {
     cents = spotPrice;
+    if (deep) warn = 'No 4"+ price for this spot, used the regular price';
   } else if (!client) {
     warn = "No client yet";
   } else if (client.bill_mode === "per_push") {
-    cents = client.rate_cents;
-    if (client.rate_cents <= 0) warn = "No rate set";
+    cents = clientRate;
+    if (clientRate <= 0) warn = "No rate set";
+    else if (deep && client.rate_deep_cents === null) warn = 'No 4"+ price, used the regular price';
   } else {
     const b = billedMinutes(minutes, client.min_minutes, client.round_to);
     billed = b.billed;
     minApplied = b.minApplied;
-    cents = Math.round((b.billed * client.rate_cents) / 60);
-    if (client.rate_cents <= 0) warn = "No rate set";
+    cents = Math.round((b.billed * clientRate) / 60);
+    if (clientRate <= 0) warn = "No rate set";
     else if (minutes === null) warn = "No start time, billed the minimum";
   }
-  return { ...line, bill_client_id: clientId, client_from: from, minutes, billed_minutes: billed, min_applied: minApplied, cents, warn };
+  return { ...line, bill_client_id: clientId, client_from: from, minutes, billed_minutes: billed, min_applied: minApplied, is_deep: deep, cents, warn };
 }
 
 // ---------- months (in the business's time zone) ----------
@@ -210,7 +234,7 @@ export function buildSnowCsv(
       csvSafe(l.place_name),
       csvSafe(l.address),
       csvSafe(l.route_name),
-      csvSafe(l.snow_type),
+      l.is_deep ? '4"+' : 'Under 4"',
       csvSafe(l.done_by_name),
       clockOf(l.started_at, o.tz),
       clockOf(l.done_at, o.tz),

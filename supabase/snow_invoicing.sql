@@ -69,6 +69,12 @@ create index if not exists snow_billing_lines_done  on public.snow_billing_lines
 create index if not exists snow_billing_lines_loc   on public.snow_billing_lines (location_id, done_at desc);
 create index if not exists snow_billing_lines_inv   on public.snow_billing_lines (invoice_id);
 
+-- 4"+ storms bill more (added later). A spot's 4"+ price, a client's 4"+ rate, and a per-push 4"+ mark
+-- (null = from the storm type when the spot was finished). Safe to re-run.
+alter table public.snow_dispatch_places add column if not exists price_deep_cents integer check (price_deep_cents is null or price_deep_cents >= 0);
+alter table public.snow_clients add column if not exists rate_deep_cents integer check (rate_deep_cents is null or rate_deep_cents >= 0);
+alter table public.snow_billing_lines add column if not exists deep boolean;
+
 -- Only the server (service role) touches these; nobody gets direct access from the browser.
 alter table public.snow_clients        enable row level security;
 alter table public.snow_invoices       enable row level security;

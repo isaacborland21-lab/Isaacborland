@@ -19,7 +19,7 @@ type Data = {
   openMonths: string[];
   today: string;
 };
-type Spot = { id: number; name: string; address: string | null; client_id: number | null; price_cents: number | null; routes: string[] };
+type Spot = { id: number; name: string; address: string | null; client_id: number | null; price_cents: number | null; price_deep_cents: number | null; routes: string[] };
 /** what the invoice sheet is showing: a client's open lines, "no client yet", or a sent invoice */
 type View = { kind: "client"; id: number } | { kind: "none" } | { kind: "sent"; id: number } | null;
 
@@ -38,7 +38,7 @@ function monthName(m: string) {
 }
 const post = (body: Record<string, unknown>) => apiJson<Record<string, unknown>>(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-const emptyClient = { id: 0, name: "", bill_to: "", bill_mode: "per_push" as BillMode, rate: "", min_minutes: "0", round_to: "1", notes: "" };
+const emptyClient = { id: 0, name: "", bill_to: "", bill_mode: "per_push" as BillMode, rate: "", rate_deep: "", min_minutes: "0", round_to: "1", notes: "" };
 type ClientForm = typeof emptyClient;
 const formOf = (c: SnowClient): ClientForm => ({
   id: c.id,
@@ -46,6 +46,7 @@ const formOf = (c: SnowClient): ClientForm => ({
   bill_to: c.bill_to ?? "",
   bill_mode: c.bill_mode,
   rate: c.rate_cents ? dollars(c.rate_cents) : "",
+  rate_deep: c.rate_deep_cents !== null ? dollars(c.rate_deep_cents) : "",
   min_minutes: String(c.min_minutes),
   round_to: String(c.round_to),
   notes: c.notes ?? "",
@@ -288,6 +289,7 @@ export default function SnowInvoicePage() {
                 <b>{c.name}</b>
                 <span className={styles.sub}>
                   {BILL_MODE_LABEL[c.bill_mode]}: {c.rate_cents ? fmtMoney(c.rate_cents) : "no rate yet"}
+                  {c.rate_deep_cents !== null ? `, 4"+ ${fmtMoney(c.rate_deep_cents)}` : ""}
                   {c.bill_mode === "hourly" && c.min_minutes ? `, ${c.min_minutes} min minimum` : ""}
                   {" · "}
                   {plural((spots ?? []).filter((s) => s.client_id === c.id).length, "spot")}
@@ -321,6 +323,7 @@ export default function SnowInvoicePage() {
               </div>
               <div className={styles.grid3} style={{ marginTop: 8 }}>
                 <label className={styles.fl}>{editing.bill_mode === "hourly" ? "Rate per hour ($)" : "Price per push ($)"}<input type="text" inputMode="decimal" value={editing.rate} onChange={(e) => setEditing({ ...editing, rate: e.target.value })} placeholder="Leave blank for now" /></label>
+                <label className={styles.fl}>{editing.bill_mode === "hourly" ? '4"+ rate per hour ($)' : '4"+ price per push ($)'}<input type="text" inputMode="decimal" value={editing.rate_deep} onChange={(e) => setEditing({ ...editing, rate_deep: e.target.value })} placeholder="Blank = same as regular" /></label>
                 {editing.bill_mode === "hourly" && (
                   <>
                     <label className={styles.fl}>Minimum minutes<input type="number" min={0} max={1440} value={editing.min_minutes} onChange={(e) => setEditing({ ...editing, min_minutes: e.target.value })} /></label>
@@ -364,7 +367,7 @@ export default function SnowInvoicePage() {
           {showSpots && (
             <>
               <p className={styles.sub} style={{ margin: "6px 0" }}>
-                One route can hold spots for different clients. A spot on two routes is one property, so it bills one way. Leave the price blank to use the client&apos;s rate.
+                One route can hold spots for different clients. A spot on two routes is one property, so it bills one way. Leave a price blank to use the client&apos;s rate. A push is billed at the 4&quot;+ price when its storm was 4&quot;+; you can mark that per push or for a whole day on the invoice.
               </p>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", margin: "8px 0" }}>
                 <input type="text" placeholder="Search spots, routes or clients" value={spotFilter} onChange={(e) => setSpotFilter(e.target.value)} style={{ flex: "1 1 200px" }} />
@@ -405,7 +408,8 @@ export default function SnowInvoicePage() {
                       </th>
                       <th style={{ textAlign: "left" }}>Spot</th>
                       <th style={{ textAlign: "left" }}>Client</th>
-                      <th className={styles.n}>Price per push</th>
+                      <th className={styles.n}>Under 4&quot;</th>
+                      <th className={styles.n}>4&quot;+</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -446,10 +450,18 @@ export default function SnowInvoicePage() {
                             onSave={(v) => void act({ action: "spot_price", place_id: s.id, price: v })}
                           />
                         </td>
+                        <td className={styles.n}>
+                          <PriceBox
+                            cents={s.price_deep_cents}
+                            disabled={busy}
+                            label={`4" plus price for ${s.name}`}
+                            onSave={(v) => void act({ action: "spot_price", place_id: s.id, price: v, deep: true })}
+                          />
+                        </td>
                       </tr>
                     ))}
                     {filteredSpots.length === 0 && (
-                      <tr><td colSpan={4} className={styles.empty}>No spots match.</td></tr>
+                      <tr><td colSpan={5} className={styles.empty}>No spots match.</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -528,7 +540,7 @@ export default function SnowInvoicePage() {
   );
 }
 
-function PriceBox({ cents, disabled, onSave }: { cents: number | null; disabled: boolean; onSave: (v: string) => void }) {
+function PriceBox({ cents, disabled, onSave, label }: { cents: number | null; disabled: boolean; onSave: (v: string) => void; label?: string }) {
   const [v, setV] = useState(dollars(cents));
   useEffect(() => setV(dollars(cents)), [cents]);
   return (
@@ -536,6 +548,7 @@ function PriceBox({ cents, disabled, onSave }: { cents: number | null; disabled:
       type="text"
       inputMode="decimal"
       placeholder="client rate"
+      aria-label={label}
       value={v}
       disabled={disabled}
       style={{ width: 100, textAlign: "right" }}
@@ -585,6 +598,7 @@ function InvoiceSheet(p: {
         {client ? ` · ${BILL_MODE_LABEL[client.bill_mode]}${client.rate_cents ? ` ${fmtMoney(client.rate_cents)}${client.bill_mode === "hourly" ? "/hr" : ""}` : ""}` : ""}
         {data.biz.terms ? ` · ${data.biz.terms}` : ""}
       </div>
+      {p.editable && lines.length > 0 && <DayDeep lines={lines} busy={p.busy} onAct={p.onAct} />}
       {lines.length === 0 ? (
         <p className={styles.empty}>Nothing here.</p>
       ) : (
@@ -608,6 +622,7 @@ function InvoiceSheet(p: {
                   <span className={styles.sub}>
                     {[l.address, l.route_name, l.source === "manual" ? l.description : null].filter(Boolean).join(" · ")}
                   </span>
+                  {l.is_deep && <span className={styles.sub}>4&quot;+ storm</span>}
                   {l.warn && <span className={`${styles.min} ${styles.noprint}`}>{l.warn}</span>}
                 </td>
                 <td>{l.done_by_name}</td>
@@ -663,7 +678,16 @@ function LineControls({ line, active, busy, onAct }: { line: Line; active: SnowC
         onBlur={() => { if (amt !== dollars(line.amount_cents)) void onAct({ action: "line_set", id: line.id, amount: amt.trim() }); }}
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
       />
-      <div style={{ display: "flex", gap: 4 }}>
+      <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className={`${styles.btn} ${styles.sec}`}
+          disabled={busy}
+          title="Switch this push between the regular and the 4-inch-plus price"
+          onClick={() => void onAct({ action: "line_set", id: line.id, deep: !line.is_deep })}
+        >
+          {line.is_deep ? 'Under 4"' : '4"+'}
+        </button>
         <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={busy} onClick={() => void onAct({ action: "line_set", id: line.id, excluded: !line.excluded })}>
           {line.excluded ? "Charge it" : "No charge"}
         </button>
@@ -676,6 +700,36 @@ function LineControls({ line, active, busy, onAct }: { line: Line; active: SnowC
           Delete
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Mark every open push on one day as a 4"+ storm (or back to under 4"), since a storm hits every spot that day. */
+function DayDeep({ lines, busy, onAct }: { lines: Line[]; busy: boolean; onAct: (body: Record<string, unknown>, ok?: string) => Promise<boolean> }) {
+  const days = Array.from(new Set(lines.filter((l) => l.invoice_id === null).map((l) => l.day))).sort();
+  const [day, setDay] = useState(days[0] ?? "");
+  useEffect(() => {
+    if (!days.includes(day)) setDay(days[0] ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [days.join(",")]);
+  if (days.length === 0) return null;
+  const onDay = lines.filter((l) => l.day === day && l.invoice_id === null);
+  const deepCount = onDay.filter((l) => l.is_deep).length;
+  return (
+    <div className={styles.noprint} style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", margin: "0 0 12px" }} data-testid="snow-day-deep">
+      <label className={styles.fl}>
+        Storm day
+        <select value={day} onChange={(e) => setDay(e.target.value)}>
+          {days.map((d) => <option key={d} value={d}>{d}</option>)}
+        </select>
+      </label>
+      <span className={styles.sub} style={{ paddingBottom: 8 }}>{deepCount} of {onDay.length} pushes marked 4&quot;+</span>
+      <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={busy || !day} onClick={() => void onAct({ action: "day_deep", date: day, deep: true }, `Every push on ${day} is now 4"+.`)}>
+        Whole day 4&quot;+
+      </button>
+      <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={busy || !day} onClick={() => void onAct({ action: "day_deep", date: day, deep: false }, `Every push on ${day} is now under 4".`)}>
+        Whole day under 4&quot;
+      </button>
     </div>
   );
 }

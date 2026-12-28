@@ -5,9 +5,9 @@ import { Assignments, BillingLineRow, SnowClient, isBillMode, monthOf } from "@/
 
 // Server-only helpers for snow invoicing. Never import from a client component.
 
-export const CLIENT_COLS = "id, name, bill_to, bill_mode, rate_cents, min_minutes, round_to, notes, active, position";
+export const CLIENT_COLS = "id, name, bill_to, bill_mode, rate_cents, rate_deep_cents, min_minutes, round_to, notes, active, position";
 export const LINE_COLS =
-  "id, source, location_id, place_id, route_id, route_name, place_name, address, snow_type, started_at, done_at, done_by_name, description, client_id, amount_cents, excluded, invoice_id, billed_cents, billed_client_id";
+  "id, source, location_id, place_id, route_id, route_name, place_name, address, snow_type, started_at, done_at, done_by_name, description, client_id, amount_cents, deep, excluded, invoice_id, billed_cents, billed_client_id";
 export const INVOICE_COLS = "id, client_id, client_name, month, invoice_no, invoice_date, invoiced_at, pushes, total_cents, line_ids";
 
 export type SnowInvoice = {
@@ -33,7 +33,7 @@ export async function requireSnowInvoice(): Promise<{ userId: string; name: stri
 
 /** A friendlier message when snow_invoicing.sql hasn't been run yet. */
 export function invoiceDbError(message: string): NextResponse {
-  if (/snow_(clients|billing_lines|invoices)|client_id|price_cents/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
+  if (/snow_(clients|billing_lines|invoices)|client_id|price_cents|price_deep_cents|rate_deep_cents|\bdeep\b/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
     return fail("Snow invoicing isn't set up in the database yet. Run supabase/snow_invoicing.sql in the Supabase SQL editor.", 500);
   }
   return fail(message, 500);
@@ -48,6 +48,7 @@ export function toClient(r: Record<string, unknown>): SnowClient {
     bill_to: (r.bill_to as string | null) ?? null,
     bill_mode: isBillMode(r.bill_mode) ? r.bill_mode : "per_push",
     rate_cents: Number(r.rate_cents ?? 0),
+    rate_deep_cents: num(r.rate_deep_cents),
     min_minutes: Number(r.min_minutes ?? 0),
     round_to: Number(r.round_to ?? 1),
     notes: (r.notes as string | null) ?? null,
@@ -73,6 +74,7 @@ export function toLine(r: Record<string, unknown>): BillingLineRow {
     description: (r.description as string | null) ?? null,
     client_id: num(r.client_id),
     amount_cents: num(r.amount_cents),
+    deep: r.deep === true ? true : r.deep === false ? false : null,
     excluded: r.excluded === true,
     invoice_id: num(r.invoice_id),
     billed_cents: num(r.billed_cents),
@@ -103,16 +105,18 @@ export async function loadClients(db: Db): Promise<SnowClient[]> {
 
 /** Each spot's client and per-push price. */
 export async function loadAssignments(db: Db): Promise<Assignments> {
-  const res = await db.from("snow_dispatch_places").select("id, client_id, price_cents");
+  const res = await db.from("snow_dispatch_places").select("id, client_id, price_cents, price_deep_cents");
   if (res.error) throw new Error(res.error.message);
   const placeClient = new Map<number, number | null>();
   const placePrice = new Map<number, number | null>();
+  const placeDeepPrice = new Map<number, number | null>();
   for (const row of res.data ?? []) {
     const r = row as Record<string, unknown>;
     placeClient.set(Number(r.id), num(r.client_id));
     placePrice.set(Number(r.id), num(r.price_cents));
+    placeDeepPrice.set(Number(r.id), num(r.price_deep_cents));
   }
-  return { placeClient, placePrice };
+  return { placeClient, placePrice, placeDeepPrice };
 }
 
 /** Lines whose finish falls in `month` (in `tz`). Reads a day either side in UTC, then filters exactly. */
