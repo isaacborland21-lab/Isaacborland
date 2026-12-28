@@ -109,3 +109,16 @@
 }
 .steps { margin: 8px 0 0; padding-left: 20px; font-size: 13.5px; line-height: 1.5; }
 .steps li { margin-bottom: 6px; }
+
+/* to-do list */
+.todoHead { margin: 16px 0 8px; font-size: 16px; }
+.todo {
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--surface-border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.todoTop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.todoTop a { color: var(--accent); font-weight: 600; font-size: 14px; padding: 4px 0 4px 8px; }
+.todoFoot { display: flex; justify-content: flex-end; gap: 12px; }

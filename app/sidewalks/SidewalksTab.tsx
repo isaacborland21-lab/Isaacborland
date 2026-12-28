@@ -7,7 +7,9 @@ import { Count, TabInk } from "../motion";
 import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
 import { apiJson, geocodeAddress, lookupPlace, nearestStreet, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg } from "../graffiti/GraffitiTab";
+import { TodoView, useTodos } from "./TodoList";
 import { fmtDur, localDate } from "@/lib/graffiti";
+import { isOpen } from "@/lib/sidewalkTodos";
 import {
   MAX_SECTIONS,
   Period,
@@ -38,6 +40,7 @@ import {
 // Phone flow: Use GPS (address) -> before photo (= Arrived: stamps date + time arrived) -> length x width for each piece
 // of sidewalk, answer "asked to leave?" -> after photo (= Done: stamps time left). Properties done earlier can still be
 // typed in by hand, like the old form (with both photos from the phone).
+// To do: addresses the owner pasted in; the crew report each one clear or not clear first (see TodoList.tsx).
 // Leaving before it's finished? Pause stops the clock and keeps what was typed; Resume starts it again.
 // The Report view (owner, or the sidewalks + invoice switches) totals a half-month for billing, downloads a CSV, and
 // downloads a .kml file of the pins + photos for Google My Maps.
@@ -221,7 +224,7 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
   const [truncated, setTruncated] = useState(false);
   const [canReport, setCanReport] = useState(false);
   const [tz, setTz] = useState("America/Denver");
-  const [view, setView] = useState<"log" | "list" | "report">("log");
+  const [view, setView] = useState<"log" | "todo" | "list" | "report">("log");
   const [openId, setOpenId] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -282,6 +285,8 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
     return { ...t, today: rows.filter((r) => r.status === "done" && r.work_date === today).length };
   }, [rows, today]);
 
+  const todoList = useTodos();
+  const todoCount = todoList.todos.filter(isOpen).length;
   const myOnSite = rows.filter((r) => r.status === "on_site" && r.mine);
   const opened = openId !== null ? rows.find((r) => r.id === openId) ?? null : null;
 
@@ -314,6 +319,7 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
         {(
           [
             ["log", "Log"],
+            ["todo", todoCount ? `To do (${todoCount})` : "To do"],
             ["list", "List"],
             ...(canReport ? ([["report", "Report"]] as const) : []),
           ] as const
@@ -330,6 +336,19 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
           <OnSiteCard key={r.id} row={r} tz={tz} toast={toast} onSaved={upsert} onEdit={() => setOpenId(r.id)} />
         ))}
         <ArriveForm rows={rows} tz={tz} busyElsewhere={myOnSite.length > 0} toast={toast} onCreated={upsert} />
+      </section>
+
+      <section hidden={view !== "todo"} aria-label="To-do list">
+        <TodoView
+          list={todoList}
+          rows={rows}
+          tz={tz}
+          toast={toast}
+          onStarted={(r) => {
+            upsert(r);
+            setView("log");
+          }}
+        />
       </section>
 
       <section hidden={view !== "list"} aria-label="Sidewalk list">
