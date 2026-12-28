@@ -13,7 +13,7 @@ const MYMAPS_MAX = 2000; // My Maps: 2,000 places per layer
 
 /**
  * GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&title=... -> a .kml file of the finished properties in that range, for
- * Google My Maps (Add layer -> Import, or the layer's Reimport and merge -> Replace all items).
+ * Google My Maps (Add layer -> Import, every time: Reimport and merge into an old layer drops the photos).
  * Headers X-Placed / X-No-Pin tell the tab how many went on the map and how many addresses could not be found.
  */
 export async function GET(request: Request) {

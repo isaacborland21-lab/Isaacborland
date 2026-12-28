@@ -1302,8 +1302,11 @@ function MyMapsExport({ period, toast }: { period: Period; toast: Toast }) {
             <b>First time:</b> open your map in Google My Maps → <b>Add layer</b> → <b>Import</b> → pick the file. Name the layer after the season.
           </li>
           <li>
-            <b>After that (to add new properties):</b> download again, then on that layer tap <b>⋮</b> → <b>Reimport and merge</b> → <b>Replace all
-            items</b> → pick the new file. The map&apos;s shared link stays the same.
+            <b>After that (to add new properties):</b> download again and add it the same way, as a <b>new layer</b>. Check the photos show, then on the old
+            layer tap <b>⋮</b> → <b>Delete this layer</b>. The map&apos;s shared link stays the same.
+          </li>
+          <li>
+            Don&apos;t use <b>Reimport and merge</b>: the pins update, but the photos don&apos;t come through.
           </li>
           <li>Tap a pin to see the details and the photos. My Maps can&apos;t update itself, so do this whenever you want the map current (e.g. at the end of each day or period).</li>
         </ol>
