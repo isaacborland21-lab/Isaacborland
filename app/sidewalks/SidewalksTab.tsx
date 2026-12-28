@@ -19,8 +19,10 @@ import {
   clockOf,
   fmtDay,
   inPeriod,
+  minutesAway,
   minutesOnSite,
   parseSections,
+  pausedSince,
   periodLabel,
   periodOf,
   sameProperty,
@@ -29,12 +31,14 @@ import {
   shiftPeriod,
   sortForReport,
   totals,
+  workedMs,
 } from "@/lib/sidewalks";
 
 // Delinquent sidewalks: the crew's replacement for the "Delinquent Sidewalk Snow Removal Property Completion Form".
 // Phone flow: Use GPS (address) -> before photo (= Arrived: stamps date + time arrived) -> length x width for each piece
 // of sidewalk, answer "asked to leave?" -> after photo (= Done: stamps time left). Properties done earlier can still be
 // typed in by hand, like the old form (with both photos from the phone).
+// Leaving before it's finished? Pause stops the clock and keeps what was typed; Resume starts it again.
 // The Report view (owner, or the sidewalks + invoice switches) totals a half-month for billing, downloads a CSV, and
 // downloads a .kml file of the pins + photos for Google My Maps.
 
@@ -43,6 +47,16 @@ type Toast = (msg: string) => void;
 const fmtClock = (isoStr: string | null, tz: string) =>
   isoStr ? new Date(isoStr).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }) : "";
 const todayIn = (tz: string) => localDate(new Date().toISOString(), tz);
+/** "2:10 PM", or "Dec 27, 2:10 PM" when that was another day. */
+const fmtWhen = (isoStr: string, tz: string) => {
+  const day = localDate(isoStr, tz);
+  return (day === todayIn(tz) ? "" : `${fmtDay(day)}, `) + fmtClock(isoStr, tz);
+};
+/** Time worked so far, not counting time away: "45 min". */
+const workedText = (r: Sidewalk) => fmtDur(Math.round(workedMs(r, Date.now()) / 60_000)) || "0 min";
+/** The start time that makes the running clock show time worked (arrival, moved later by the time away). */
+const clockStart = (r: Sidewalk) => new Date(Date.now() - workedMs(r, Date.now())).toISOString();
+const statusLabel = (r: Sidewalk) => (pausedSince(r) ? "Paused" : SIDEWALK_STATUS_LABEL[r.status]);
 const sidewalkPhoto = (name: string | null | undefined) => (name ? `/api/sidewalks/photo/${encodeURIComponent(name)}` : null);
 const sqftText = (n: number | null) => (n === null ? "-" : `${n.toLocaleString("en-US")} sq ft`);
 
@@ -355,8 +369,9 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
    ====================================================================== */
 
 function OnSiteCard({ row, tz, toast, onSaved, onEdit }: { row: Sidewalk; tz: string; toast: Toast; onSaved: (r: Sidewalk) => void; onEdit: () => void }) {
-  const [secs, setSecs] = useState<SecRow[]>(blankSecs);
-  const [asked, setAsked] = useState<"" | "yes" | "no">("");
+  // start from what was saved when the job was paused, if anything
+  const [secs, setSecs] = useState<SecRow[]>(() => secsFrom(row.sections));
+  const [asked, setAsked] = useState<"" | "yes" | "no">(row.asked_to_leave === null ? "" : row.asked_to_leave ? "yes" : "no");
   const [notes, setNotes] = useState(row.notes ?? "");
   const [showErr, setShowErr] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -390,7 +405,56 @@ function OnSiteCard({ row, tz, toast, onSaved, onEdit }: { row: Sidewalk; tz: st
     }
   }
 
+  /** Stop the clock (leaving, coming back later) or start it again. Pausing also saves what's typed so far. */
+  async function setClock(act: "pause" | "resume") {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("act", act);
+      if (act === "pause") {
+        const filled = secs.filter((r) => rowArea(r) !== null);
+        if (filled.length) fd.set("sections", secsJson(filled));
+        if (asked) fd.set("asked_to_leave", asked);
+        if (notes !== (row.notes ?? "")) fd.set("notes", notes);
+      }
+      const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, { method: "PATCH", body: fd });
+      onSaved(saved);
+      toast(act === "pause" ? "Paused. Tap Resume when you're back." : "Timer running again");
+    } catch (e) {
+      toast(`Not saved: ${errMsg(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const before = sidewalkPhoto(row.before_photo);
+  const paused = pausedSince(row);
+  if (paused) {
+    return (
+      <div className={`${extra.onsite} ${extra.paused}`} data-testid="paused-card">
+        <div className={extra.onsiteTop}>
+          {before && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className={styles.thumb} src={before} alt="Before photo" />
+          )}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className={styles.small}>Paused since {fmtWhen(paused, tz)}</div>
+            <h3>{row.address}</h3>
+            <div className={styles.small}>{workedText(row)} worked so far</div>
+          </div>
+        </div>
+        <button type="button" className={`${styles.btn} ${styles.block}`} disabled={busy} onClick={() => void setClock("resume")} data-testid="resume">
+          {busy ? "Saving..." : "I'm back: resume timer"}
+        </button>
+        <div style={{ textAlign: "center", marginTop: 8 }}>
+          <button type="button" className={styles.linkbtn} onClick={onEdit}>
+            Details
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={extra.onsite} data-testid="onsite-card">
       <div className={extra.onsiteTop}>
@@ -399,10 +463,10 @@ function OnSiteCard({ row, tz, toast, onSaved, onEdit }: { row: Sidewalk; tz: st
           <img className={styles.thumb} src={before} alt="Before photo" />
         )}
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div className={styles.small}>On site since {fmtClock(row.arrived_at, tz)}</div>
+          <div className={styles.small}>{row.arrived_at ? `${row.breaks ? "First arrived" : "On site since"} ${fmtWhen(row.arrived_at, tz)}` : "On site"}</div>
           <h3>{row.address}</h3>
         </div>
-        {row.arrived_at && <Elapsed start={row.arrived_at} className={styles.timer} />}
+        {row.arrived_at && <Elapsed start={clockStart(row)} className={styles.timer} />}
       </div>
       <p className={extra.askNote}>{ASKED_RULE}</p>
       <SectionsInput idp={`sw-${row.id}`} rows={secs} setRows={setSecs} invalid={showErr} />
@@ -417,6 +481,9 @@ function OnSiteCard({ row, tz, toast, onSaved, onEdit }: { row: Sidewalk; tz: st
         onBlocked={blocked}
         onPhoto={(f, at) => void finish(f, at)}
       />
+      <button type="button" className={`${styles.btn} ${styles.sec} ${styles.block}`} style={{ marginTop: 10 }} disabled={busy} onClick={() => void setClock("pause")} data-testid="pause">
+        Pause: leaving, coming back later
+      </button>
       <div style={{ textAlign: "center", marginTop: 8 }}>
         <button type="button" className={styles.linkbtn} onClick={onEdit}>
           Wrong address or arrival time? Edit
@@ -695,6 +762,7 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
       ) : (
         shown.map((r) => {
           const min = minutesOnSite(r);
+          const away = minutesAway(r);
           const src = sidewalkPhoto(r.after_photo || r.before_photo);
           return (
             <button key={r.id} type="button" className={styles.card} data-testid="sidewalk-card" onClick={() => onOpen(r.id)}>
@@ -705,7 +773,7 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
                 <span className={styles.thumb} />
               )}
               <div>
-                <span className={`${styles.badge} ${r.status === "done" ? styles.bRemoved : styles.bInProgress}`}>{SIDEWALK_STATUS_LABEL[r.status]}</span>
+                <span className={`${styles.badge} ${r.status === "done" ? styles.bRemoved : styles.bInProgress}`}>{statusLabel(r)}</span>
                 {r.asked_to_leave && (
                   <span className={`${styles.badge} ${styles.bReported}`} style={{ marginLeft: 6 }}>
                     Asked to leave
@@ -713,7 +781,7 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
                 )}
                 <div className={styles.cardTitle}>{r.address}</div>
                 <div className={styles.cardMeta}>
-                  {[fmtDay(r.work_date), r.arrived_at ? `${fmtClock(r.arrived_at, tz)}${r.left_at ? `–${fmtClock(r.left_at, tz)}` : ""}` : "", min !== null ? fmtDur(min) : "", r.sqft !== null ? sqftText(r.sqft) : ""]
+                  {[fmtDay(r.work_date), r.arrived_at ? `${fmtClock(r.arrived_at, tz)}${r.left_at ? `–${fmtClock(r.left_at, tz)}` : ""}` : "", min !== null ? fmtDur(min) : "", away ? `${fmtDur(away)} away` : "", r.sqft !== null ? sqftText(r.sqft) : ""]
                     .filter(Boolean)
                     .join(" · ")}
                 </div>
@@ -823,7 +891,7 @@ function EditSheet({
       }}
     >
       <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Property details">
-        <span className={`${styles.badge} ${done ? styles.bRemoved : styles.bInProgress}`}>{SIDEWALK_STATUS_LABEL[row.status]}</span>
+        <span className={`${styles.badge} ${done ? styles.bRemoved : styles.bInProgress}`}>{statusLabel(row)}</span>
         <h2>{row.address}</h2>
         <div className={styles.small}>
           {[row.created_by_name ? `Logged by ${row.created_by_name}` : "", done && row.done_by_name ? `Done by ${row.done_by_name}` : ""].filter(Boolean).join(" · ")}
@@ -916,6 +984,10 @@ function EditSheet({
               Tapped Done by mistake? Put it back to On site
             </button>
           </div>
+        ) : pausedSince(row) ? (
+          <button type="button" className={`${styles.btn} ${styles.block}`} style={{ marginTop: 10 }} disabled={busy} onClick={() => void send({ act: "resume" }, "Timer running again", false)}>
+            Resume timer
+          </button>
         ) : (
           <PhotoButton
             go
@@ -1022,7 +1094,7 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
 
       {stillOnSite > 0 && (
         <div className={extra.warn}>
-          {stillOnSite} {stillOnSite === 1 ? "property is" : "properties are"} still marked On site in this period and left out below. Have the crew tap Done (or fix it in the List).
+          {stillOnSite} {stillOnSite === 1 ? "property is" : "properties are"} still on site or paused in this period and left out below. Have the crew tap Done (or fix it in the List).
         </div>
       )}
 
@@ -1053,7 +1125,11 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
                   <td style={{ whiteSpace: "nowrap" }}>{fmtDay(r.work_date)}</td>
                   <td>{r.address}</td>
                   <td style={{ whiteSpace: "nowrap" }}>{fmtClock(r.arrived_at, tz)}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>{fmtClock(r.left_at, tz)}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>
+                    {r.left_at && localDate(r.left_at, tz) !== r.work_date ? `${fmtDay(localDate(r.left_at, tz))}, ` : ""}
+                    {fmtClock(r.left_at, tz)}
+                    {minutesAway(r) > 0 && <div className={extra.secSmall}>{fmtDur(minutesAway(r))} away</div>}
+                  </td>
                   <td className={extra.num}>
                     {r.sqft === null ? "" : r.sqft.toLocaleString("en-US")}
                     {r.sections && r.sections.length > 0 && <div className={extra.secSmall}>{sectionsText(r.sections)}</div>}
@@ -1130,7 +1206,7 @@ function MyMapsExport({ period, toast }: { period: Period; toast: Toast }) {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setResult(
         `${placed} ${placed === 1 ? "pin" : "pins"} in the file.` +
-          (noPin ? ` ${noPin} had no map location and were left out${missing ? `: ${missing}` : ""}. Open them in the List and fix the address to add a pin.` : ""),
+          (noPin ? ` ${noPin} could not be found by address, so ${noPin === 1 ? "it was" : "they were"} left out${missing ? `: ${missing}` : ""}. Check the address in the List, then download again.` : ""),
       );
     } catch (e) {
       toast(errMsg(e));
@@ -1143,7 +1219,7 @@ function MyMapsExport({ period, toast }: { period: Period; toast: Toast }) {
     <div className={`${extra.mymaps} ${extra.noPrint}`} data-testid="mymaps">
       <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>Google My Maps</h3>
       <div className={styles.hint} style={{ marginTop: 0 }}>
-        Every finished property as a pin with its details and the before and after photos. Asked-to-leave pins are red.
+        One pin per property, placed by its address, with its details and the before and after photos. Asked-to-leave pins are red.
       </div>
       <div className={styles.filters} style={{ marginTop: 10, marginBottom: 8 }}>
         <select aria-label="What to put on the map" value={scope} onChange={(e) => setScope(e.target.value as "period" | "season")}>

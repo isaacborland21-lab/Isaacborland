@@ -26,6 +26,8 @@
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .onsite h3 { margin: 0 0 2px; font-size: 18px; }
+/* left for now, coming back: the clock is stopped */
+.paused { border-style: dashed; background: transparent; }
 .onsiteTop { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 
 .askNote {

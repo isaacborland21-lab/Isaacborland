@@ -12,7 +12,7 @@ const parseId = (s: string) => (/^\d{1,15}$/.test(s) && Number(s) > 0 ? Number(s
 
 /**
  * Tap Done (act=finish, with the AFTER photo as `photo`; the time left is when it was taken), undo a mis-tapped Done
- * (act=reopen), replace a photo (photo_kind=before|after with `photo`), or fix any field afterwards. Anyone on the tab can.
+ * (act=reopen), stop and restart the clock when leaving and coming back (act=pause / act=resume), replace a photo (photo_kind=before|after with `photo`), or fix any field afterwards. Anyone on the tab can.
  */
 export async function PATCH(request: Request, { params }: Ctx) {
   const who = await requireSidewalks();
