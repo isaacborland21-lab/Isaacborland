@@ -26,6 +26,8 @@
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .onsite h3 { margin: 0 0 2px; font-size: 18px; }
+/* left for now, coming back: the clock is stopped */
+.paused { border-style: dashed; background: transparent; }
 .onsiteTop { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 
 .askNote {
@@ -75,3 +77,48 @@
   border: 0;
   font-family: inherit;
 }
+
+/* length x width measurement rows */
+.secRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) 76px 32px;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.secRow input { min-width: 0; }
+.xSign { color: var(--text-dim); font-weight: 700; }
+.secArea { font-size: 12.5px; color: var(--text-dim); text-align: right; white-space: nowrap; }
+.secDel {
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 16px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.secFoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 4px; }
+.secFoot b { font-size: 15px; }
+.secSmall { font-size: 11.5px; color: var(--text-dim); font-weight: 400; white-space: nowrap; }
+
+.mymaps {
+  margin-top: 22px;
+  padding: 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+}
+.steps { margin: 8px 0 0; padding-left: 20px; font-size: 13.5px; line-height: 1.5; }
+.steps li { margin-bottom: 6px; }
+
+/* to-do list */
+.todoHead { margin: 16px 0 8px; font-size: 16px; }
+.todo {
+  padding: 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--surface-border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.todoTop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.todoTop a { color: var(--accent); font-weight: 600; font-size: 14px; padding: 4px 0 4px 8px; }
+.todoFoot { display: flex; justify-content: flex-end; gap: 12px; }

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
-import { fail, fetchAll, isResponse, readInput } from "@/lib/graffitiServer";
-import { isDate } from "@/lib/graffiti";
+import { checkPhoto, fail, fetchAll, isResponse, readInput, removePhotos, uploadPhoto } from "@/lib/graffitiServer";
+import { isDate, photoTime } from "@/lib/graffiti";
 import { computeSidewalkCreate } from "@/lib/sidewalks";
+import { startProblem } from "@/lib/sidewalkTodos";
+import { linkTodo, loadTodo, todoError } from "@/lib/sidewalkTodosServer";
 import { SIDEWALK_COLS, dbError, loadTz, noStore, requireSidewalks, toSidewalk } from "@/lib/sidewalksServer";
 
 export const dynamic = "force-dynamic";
@@ -67,27 +69,69 @@ export async function GET(request: Request) {
 }
 
 /** Log a property: mode=arrive (just got there; times stamped by the server) or mode=done (everything typed in). */
+/**
+ * Log a property (multipart form). mode=arrive: just got there; `photo` is the BEFORE photo (required) and the
+ * arrival time is when it was taken. mode=done: typed in after the fact; `photo` (before) and `after` are both required.
+ * `todo_id`: the to-do it was started from, which must have been reported not clear first.
+ */
 export async function POST(request: Request) {
   const who = await requireSidewalks();
   if (isResponse(who)) return who;
   const input = await readInput(request);
   if (isResponse(input)) return input;
+  const { fields, photo, after } = input;
+
+  const done = fields.mode === "done";
+  if (!photo) return fail("Take the before photo first.", 400);
+  if (done && !after) return fail("Add the after photo too.", 400);
 
   const db = getSupabaseAdmin();
   const tz = await loadTz(db);
-  const made = computeSidewalkCreate(input.fields, Date.now(), tz);
+  const now = Date.now();
+  // arriving: the clock starts when the before photo was taken (the phone sends that moment as photo_at)
+  const made = computeSidewalkCreate(fields, done ? now : photoTime(fields.photo_at, now), tz);
   if (!made.ok) return fail(made.error, 400);
+
+  const todoId = !done && /^\d{1,15}$/.test(fields.todo_id ?? "") ? Number(fields.todo_id) : null;
+  if (todoId !== null) {
+    const { todo, error: todoErr } = await loadTodo(db, todoId);
+    if (todoErr) return todoError(todoErr);
+    const problem = startProblem(todo);
+    if (problem) return fail(problem, 409);
+  }
+
+  const names: string[] = [];
+  for (const f of done ? [photo, after as File] : [photo]) {
+    const checked = await checkPhoto(f);
+    if (!checked.ok) {
+      await removePhotos(db, names);
+      return fail(checked.error, 400);
+    }
+    const up = await uploadPhoto(db, checked.bytes);
+    if (!up.ok) {
+      await removePhotos(db, names);
+      return fail(up.error, 500);
+    }
+    names.push(up.name);
+  }
 
   const { data, error } = await db
     .from("sidewalk_jobs")
     .insert({
       ...made.row,
+      before_photo: names[0],
+      after_photo: names[1] ?? null,
       created_by: who.userId,
       created_by_name: who.name,
       ...(made.row.status === "done" ? { done_by_name: who.name } : {}),
     })
     .select(SIDEWALK_COLS)
     .single();
-  if (error || !data) return dbError(error?.message ?? "Could not save the property.");
-  return NextResponse.json({ row: toSidewalk(data as unknown as Record<string, unknown>, who.userId) }, { status: 201 });
+  if (error || !data) {
+    await removePhotos(db, names);
+    return dbError(error?.message ?? "Could not save the property.");
+  }
+  const row = toSidewalk(data as unknown as Record<string, unknown>, who.userId);
+  await linkTodo(db, row, todoId, tz);
+  return NextResponse.json({ row }, { status: 201 });
 }

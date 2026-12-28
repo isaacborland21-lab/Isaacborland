@@ -4,40 +4,67 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styles from "../graffiti/graffiti.module.css";
 import extra from "./sidewalks.module.css";
 import { Count, TabInk } from "../motion";
-import { apiJson, lookupPlace, nearestStreet } from "../graffiti/clientUtil";
-import { Elapsed, errMsg } from "../graffiti/GraffitiTab";
+import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
+import { apiJson, geocodeAddress, lookupPlace, nearestStreet, shrinkPhoto } from "../graffiti/clientUtil";
+import { Elapsed, PhotoButton, errMsg } from "../graffiti/GraffitiTab";
+import { TodoView, useTodos } from "./TodoList";
 import { fmtDur, localDate } from "@/lib/graffiti";
+import { isOpen } from "@/lib/sidewalkTodos";
 import {
+  MAX_SECTIONS,
   Period,
   SIDEWALK_STATUS_LABEL,
+  Section,
   Sidewalk,
+  addressKey,
   buildSidewalkCsv,
   clockOf,
   fmtDay,
   inPeriod,
+  minutesAway,
   minutesOnSite,
+  parseSections,
+  pausedSince,
   periodLabel,
   periodOf,
   sameProperty,
+  seasonOf,
+  sectionsText,
   shiftPeriod,
   sortForReport,
   totals,
+  workedMs,
 } from "@/lib/sidewalks";
 
 // Delinquent sidewalks: the crew's replacement for the "Delinquent Sidewalk Snow Removal Property Completion Form".
-// Phone flow: Use GPS (address) -> Arrived (stamps date + time arrived) -> type square feet, answer "asked to leave?" -> Done
-// (stamps time left). Properties done earlier can still be typed in by hand, like the old form.
-// The Report view (owner, or the sidewalks + invoice switches) totals a half-month for billing and downloads a CSV.
+// Phone flow: Use GPS (address) -> before photo (= Arrived: stamps date + time arrived) -> length x width for each piece
+// of sidewalk, answer "asked to leave?" -> after photo (= Done: stamps time left). Properties done earlier can still be
+// typed in by hand, like the old form (with both photos from the phone).
+// To do: addresses the owner pasted in; the crew report each one clear or not clear first (see TodoList.tsx).
+// Leaving before it's finished? Pause stops the clock and keeps what was typed; Resume starts it again.
+// The Report view (owner, or the sidewalks + invoice switches) totals a half-month for billing, downloads a CSV, and
+// downloads a .kml file of the pins + photos for Google My Maps.
 
 type Toast = (msg: string) => void;
 
 const fmtClock = (isoStr: string | null, tz: string) =>
   isoStr ? new Date(isoStr).toLocaleTimeString("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }) : "";
 const todayIn = (tz: string) => localDate(new Date().toISOString(), tz);
+/** "2:10 PM", or "Dec 27, 2:10 PM" when that was another day. */
+const fmtWhen = (isoStr: string, tz: string) => {
+  const day = localDate(isoStr, tz);
+  return (day === todayIn(tz) ? "" : `${fmtDay(day)}, `) + fmtClock(isoStr, tz);
+};
+/** Time worked so far, not counting time away: "45 min". */
+const workedText = (r: Sidewalk) => fmtDur(Math.round(workedMs(r, Date.now()) / 60_000)) || "0 min";
+/** The start time that makes the running clock show time worked (arrival, moved later by the time away). */
+const clockStart = (r: Sidewalk) => new Date(Date.now() - workedMs(r, Date.now())).toISOString();
+const statusLabel = (r: Sidewalk) => (pausedSince(r) ? "Paused" : SIDEWALK_STATUS_LABEL[r.status]);
+const sidewalkPhoto = (name: string | null | undefined) => (name ? `/api/sidewalks/photo/${encodeURIComponent(name)}` : null);
 const sqftText = (n: number | null) => (n === null ? "-" : `${n.toLocaleString("en-US")} sq ft`);
 
 const ASKED_RULE =
-  "If the owner asks you to leave at any point, stop work right away, figure out the square feet already done, and answer Yes below.";
+  "If the owner asks you to leave at any point, stop work right away, measure only what you already cleared, and answer Yes below.";
 
 function YesNo({ id, value, onChange, invalid }: { id: string; value: "" | "yes" | "no"; onChange: (v: "yes" | "no") => void; invalid?: boolean }) {
   return (
@@ -57,25 +84,122 @@ function YesNo({ id, value, onChange, invalid }: { id: string; value: "" | "yes"
   );
 }
 
-function SqftInput({ id, value, onChange, invalid }: { id: string; value: string; onChange: (v: string) => void; invalid?: boolean }) {
+/* ---------- Measurements: length x width boxes, add more sections ---------- */
+
+type SecRow = { l: string; w: string };
+const blankSecs = (): SecRow[] => [{ l: "", w: "" }];
+const secsFrom = (s: Section[] | null): SecRow[] => (s && s.length ? s.map((x) => ({ l: String(x.l), w: String(x.w) })) : blankSecs());
+const secsJson = (rows: SecRow[]) => JSON.stringify(rows);
+const secsBlank = (rows: SecRow[]) => rows.every((r) => !r.l.trim() && !r.w.trim());
+/** The total, or null while a box is missing or not a number (or nothing is filled in). */
+function secsTotal(rows: SecRow[]): number | null {
+  const p = parseSections(secsJson(rows));
+  return p.ok && p.sections.length > 0 ? p.sqft : null;
+}
+function rowArea(r: SecRow): number | null {
+  const p = parseSections(JSON.stringify([r]));
+  return p.ok && p.sections.length === 1 ? Math.round(p.sections[0].l * p.sections[0].w * 10) / 10 : null;
+}
+
+function SectionsInput({
+  idp,
+  rows,
+  setRows,
+  invalid,
+  legacySqft,
+}: {
+  idp: string;
+  rows: SecRow[];
+  setRows: (r: SecRow[]) => void;
+  invalid?: boolean;
+  /** a property saved before measurements existed: its single total, kept unless boxes are filled in */
+  legacySqft?: number | null;
+}) {
+  const total = secsTotal(rows);
+  const set = (i: number, k: "l" | "w", v: string) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
   return (
-    <>
-      <label className={styles.lbl} htmlFor={id}>
-        Square feet of sidewalk cleared<span className={styles.req}> *</span>
-      </label>
+    <div data-testid="sections">
+      <span className={styles.lbl}>
+        Sidewalk cleared, in feet<span className={styles.req}> *</span>
+      </span>
+      {rows.map((r, i) => {
+        const a = rowArea(r);
+        const bad = invalid && (!r.l.trim() || !r.w.trim() || a === null) && !(rows.length > 1 && !r.l.trim() && !r.w.trim());
+        return (
+          <div key={i} className={extra.secRow}>
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label={`Section ${i + 1} length (ft)`}
+              placeholder="Length"
+              maxLength={8}
+              value={r.l}
+              className={bad && !r.l.trim() ? extra.blank : undefined}
+              onChange={(e) => set(i, "l", e.target.value)}
+              data-testid={`sec-l-${i}`}
+            />
+            <span className={extra.xSign} aria-hidden="true">
+              ×
+            </span>
+            <input
+              type="text"
+              inputMode="decimal"
+              aria-label={`Section ${i + 1} width (ft)`}
+              placeholder="Width"
+              maxLength={8}
+              value={r.w}
+              className={bad && !r.w.trim() ? extra.blank : undefined}
+              onChange={(e) => set(i, "w", e.target.value)}
+              data-testid={`sec-w-${i}`}
+            />
+            <span className={extra.secArea}>{a === null ? "" : `${a.toLocaleString("en-US")} sq ft`}</span>
+            {rows.length > 1 ? (
+              <button type="button" className={extra.secDel} aria-label={`Remove section ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                ✕
+              </button>
+            ) : (
+              <span />
+            )}
+          </div>
+        );
+      })}
+      <div className={extra.secFoot}>
+        <button
+          type="button"
+          className={`${styles.btn} ${styles.sec}`}
+          style={{ minHeight: 40, padding: "8px 14px" }}
+          disabled={rows.length >= MAX_SECTIONS}
+          onClick={() => setRows([...rows, { l: "", w: "" }])}
+          data-testid="add-section"
+        >
+          + Add section
+        </button>
+        <b data-testid="sec-total">{total !== null ? `Total ${total.toLocaleString("en-US")} sq ft` : legacySqft != null && secsBlank(rows) ? `Saved as ${legacySqft.toLocaleString("en-US")} sq ft` : ""}</b>
+      </div>
+      <div className={styles.hint}>
+        One section per straight piece of sidewalk (a corner lot is usually two: front and side).
+        {legacySqft != null && secsBlank(rows) ? " This one was saved as a single number; fill in the boxes to replace it." : " If you were asked to leave, measure only what you cleared."}
+      </div>
+    </div>
+  );
+}
+
+/** A picked photo for the type-it-in form (camera or phone library). */
+function PickPhoto({ label, file, onFile, invalid, testid }: { label: string; file: File | null; onFile: (f: File | null) => void; invalid?: boolean; testid: string }) {
+  return (
+    <label className={`${styles.addBtn} ${invalid && !file ? extra.blank : ""}`} style={{ display: "block", marginTop: 10 }}>
       <input
-        id={id}
-        type="text"
-        inputMode="numeric"
-        placeholder="e.g. 450"
-        maxLength={12}
-        value={value}
-        className={invalid ? extra.blank : undefined}
-        aria-invalid={invalid || undefined}
-        onChange={(e) => onChange(e.target.value)}
+        type="file"
+        accept="image/*"
+        data-testid={testid}
+        onChange={(e) => {
+          const f = e.target.files?.[0] ?? null;
+          e.target.value = "";
+          onFile(f);
+        }}
       />
-      <div className={styles.hint}>The whole sidewalk, or up to where you stopped if you were asked to leave.</div>
-    </>
+      {file ? `✓ ${label} added (tap to change)` : `${label} *`}
+    </label>
   );
 }
 
@@ -100,7 +224,7 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
   const [truncated, setTruncated] = useState(false);
   const [canReport, setCanReport] = useState(false);
   const [tz, setTz] = useState("America/Denver");
-  const [view, setView] = useState<"log" | "list" | "report">("log");
+  const [view, setView] = useState<"log" | "todo" | "list" | "report">("log");
   const [openId, setOpenId] = useState<number | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -161,6 +285,8 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
     return { ...t, today: rows.filter((r) => r.status === "done" && r.work_date === today).length };
   }, [rows, today]);
 
+  const todoList = useTodos();
+  const todoCount = todoList.todos.filter(isOpen).length;
   const myOnSite = rows.filter((r) => r.status === "on_site" && r.mine);
   const opened = openId !== null ? rows.find((r) => r.id === openId) ?? null : null;
 
@@ -193,6 +319,7 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
         {(
           [
             ["log", "Log"],
+            ["todo", todoCount ? `To do (${todoCount})` : "To do"],
             ["list", "List"],
             ...(canReport ? ([["report", "Report"]] as const) : []),
           ] as const
@@ -209,6 +336,19 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
           <OnSiteCard key={r.id} row={r} tz={tz} toast={toast} onSaved={upsert} onEdit={() => setOpenId(r.id)} />
         ))}
         <ArriveForm rows={rows} tz={tz} busyElsewhere={myOnSite.length > 0} toast={toast} onCreated={upsert} />
+      </section>
+
+      <section hidden={view !== "todo"} aria-label="To-do list">
+        <TodoView
+          list={todoList}
+          rows={rows}
+          tz={tz}
+          toast={toast}
+          onStarted={(r) => {
+            upsert(r);
+            setView("log");
+          }}
+        />
       </section>
 
       <section hidden={view !== "list"} aria-label="Sidewalk list">
@@ -248,27 +388,33 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
    ====================================================================== */
 
 function OnSiteCard({ row, tz, toast, onSaved, onEdit }: { row: Sidewalk; tz: string; toast: Toast; onSaved: (r: Sidewalk) => void; onEdit: () => void }) {
-  const [sqft, setSqft] = useState("");
-  const [asked, setAsked] = useState<"" | "yes" | "no">("");
+  // start from what was saved when the job was paused, if anything
+  const [secs, setSecs] = useState<SecRow[]>(() => secsFrom(row.sections));
+  const [asked, setAsked] = useState<"" | "yes" | "no">(row.asked_to_leave === null ? "" : row.asked_to_leave ? "yes" : "no");
   const [notes, setNotes] = useState(row.notes ?? "");
   const [showErr, setShowErr] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  async function finish() {
+  const lacking = [secsTotal(secs) === null ? "the length and width" : "", !asked ? "whether you were asked to leave" : ""].filter(Boolean);
+
+  function blocked() {
+    setShowErr(true);
+    toast(`Fill in ${lacking.join(" and ")} first.`);
+  }
+
+  async function finish(photo: File, at: number) {
     if (busy) return;
-    const missing = [!sqft.trim() ? "the square feet" : "", !asked ? "whether you were asked to leave" : ""].filter(Boolean);
-    if (missing.length) {
-      setShowErr(true);
-      toast(`Fill in ${missing.join(" and ")} first.`);
-      return;
-    }
+    if (lacking.length) return blocked();
     setBusy(true);
     try {
-      const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ act: "finish", sqft, asked_to_leave: asked, notes }),
-      });
+      const fd = new FormData();
+      fd.set("act", "finish");
+      fd.set("sections", secsJson(secs));
+      fd.set("asked_to_leave", asked);
+      fd.set("notes", notes);
+      fd.set("photo_at", String(at));
+      fd.set("photo", await shrinkPhoto(photo), "after.jpg");
+      const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, { method: "PATCH", body: fd });
       onSaved(saved);
       toast(`Done · ${saved.address}`);
     } catch (e) {
@@ -278,22 +424,84 @@ function OnSiteCard({ row, tz, toast, onSaved, onEdit }: { row: Sidewalk; tz: st
     }
   }
 
+  /** Stop the clock (leaving, coming back later) or start it again. Pausing also saves what's typed so far. */
+  async function setClock(act: "pause" | "resume") {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("act", act);
+      if (act === "pause") {
+        const filled = secs.filter((r) => rowArea(r) !== null);
+        if (filled.length) fd.set("sections", secsJson(filled));
+        if (asked) fd.set("asked_to_leave", asked);
+        if (notes !== (row.notes ?? "")) fd.set("notes", notes);
+      }
+      const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, { method: "PATCH", body: fd });
+      onSaved(saved);
+      toast(act === "pause" ? "Paused. Tap Resume when you're back." : "Timer running again");
+    } catch (e) {
+      toast(`Not saved: ${errMsg(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const before = sidewalkPhoto(row.before_photo);
+  const paused = pausedSince(row);
+  if (paused) {
+    return (
+      <div className={`${extra.onsite} ${extra.paused}`} data-testid="paused-card">
+        <div className={extra.onsiteTop}>
+          {before && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className={styles.thumb} src={before} alt="Before photo" />
+          )}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className={styles.small}>Paused since {fmtWhen(paused, tz)}</div>
+            <h3>{row.address}</h3>
+            <div className={styles.small}>{workedText(row)} worked so far</div>
+          </div>
+        </div>
+        <button type="button" className={`${styles.btn} ${styles.block}`} disabled={busy} onClick={() => void setClock("resume")} data-testid="resume">
+          {busy ? "Saving..." : "I'm back: resume timer"}
+        </button>
+        <div style={{ textAlign: "center", marginTop: 8 }}>
+          <button type="button" className={styles.linkbtn} onClick={onEdit}>
+            Details
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={extra.onsite} data-testid="onsite-card">
       <div className={extra.onsiteTop}>
-        <div style={{ minWidth: 0 }}>
-          <div className={styles.small}>On site since {fmtClock(row.arrived_at, tz)}</div>
+        {before && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img className={styles.thumb} src={before} alt="Before photo" />
+        )}
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div className={styles.small}>{row.arrived_at ? `${row.breaks ? "First arrived" : "On site since"} ${fmtWhen(row.arrived_at, tz)}` : "On site"}</div>
           <h3>{row.address}</h3>
         </div>
-        {row.arrived_at && <Elapsed start={row.arrived_at} className={styles.timer} />}
+        {row.arrived_at && <Elapsed start={clockStart(row)} className={styles.timer} />}
       </div>
       <p className={extra.askNote}>{ASKED_RULE}</p>
-      <SqftInput id={`sw-sq-${row.id}`} value={sqft} onChange={setSqft} invalid={showErr && !sqft.trim()} />
+      <SectionsInput idp={`sw-${row.id}`} rows={secs} setRows={setSecs} invalid={showErr} />
       <YesNo id={`sw-ask-${row.id}`} value={asked} onChange={setAsked} invalid={showErr && !asked} />
       <NotesInput id={`sw-notes-${row.id}`} value={notes} onChange={setNotes} />
-      <button type="button" className={`${styles.photobtn} ${styles.go} ${extra.bigBtn} ${busy ? styles.busy : ""}`} disabled={busy} onClick={() => void finish()} data-testid="finish">
-        Done – I left
-        <small>Saves the time you left</small>
+      <PhotoButton
+        go
+        disabled={busy}
+        text="Take after photo – Done"
+        sub={lacking.length ? `Fill in ${lacking.join(" and ")} first` : "Saves the time you left"}
+        locked={lacking.length > 0}
+        onBlocked={blocked}
+        onPhoto={(f, at) => void finish(f, at)}
+      />
+      <button type="button" className={`${styles.btn} ${styles.sec} ${styles.block}`} style={{ marginTop: 10 }} disabled={busy} onClick={() => void setClock("pause")} data-testid="pause">
+        Pause: leaving, coming back later
       </button>
       <div style={{ textAlign: "center", marginTop: 8 }}>
         <button type="button" className={styles.linkbtn} onClick={onEdit}>
@@ -323,6 +531,7 @@ function ArriveForm({
 }) {
   const [address, setAddress] = useState("");
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
+  const [pinFor, setPinFor] = useState(""); // the address the GPS pin was taken for
   const [hint, setHint] = useState("");
   const [gpsBusy, setGpsBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -331,9 +540,11 @@ function ArriveForm({
   const [day, setDay] = useState("");
   const [arrived, setArrived] = useState("");
   const [left, setLeft] = useState("");
-  const [sqft, setSqft] = useState("");
+  const [secs, setSecs] = useState<SecRow[]>(blankSecs);
   const [asked, setAsked] = useState<"" | "yes" | "no">("");
   const [notes, setNotes] = useState("");
+  const [beforeFile, setBeforeFile] = useState<File | null>(null);
+  const [afterFile, setAfterFile] = useState<File | null>(null);
   const [manual, setManual] = useState(false);
 
   const today = todayIn(tz);
@@ -357,6 +568,7 @@ function ArriveForm({
         setGpsBusy(false);
         if (place) {
           setAddress(place);
+          setPinFor(place);
           setHint("Check the house number. GPS can be a few doors off.");
         } else setHint("Location saved, but no address found. Type it in.");
       },
@@ -371,30 +583,39 @@ function ArriveForm({
   function reset() {
     setAddress("");
     setPin(null);
+    setPinFor("");
     setHint("");
     setShowErr(false);
     setDay("");
     setArrived("");
     setLeft("");
-    setSqft("");
+    setSecs(blankSecs());
     setAsked("");
     setNotes("");
+    setBeforeFile(null);
+    setAfterFile(null);
   }
 
-  async function create(mode: "arrive" | "done") {
+  /** The map pin: the GPS fix (unless the address was retyped to a different street), else look the address up. */
+  async function pinForSave(): Promise<{ lat: number; lng: number } | null> {
+    if (pin && (addressKey(pinFor) === addressKey(address) || !pinFor)) return pin;
+    return (await geocodeAddress(`${address}, Bozeman, MT`)) ?? pin;
+  }
+
+  const lackingManual = [
+    !address.trim() ? "the address" : "",
+    !day ? "the date" : "",
+    !arrived ? "the time arrived" : "",
+    !left ? "the time left" : "",
+    secsTotal(secs) === null ? "the length and width" : "",
+    !asked ? "whether you were asked to leave" : "",
+    !beforeFile ? "the before photo" : "",
+    !afterFile ? "the after photo" : "",
+  ].filter(Boolean);
+
+  async function create(mode: "arrive" | "done", photo?: File, at?: number) {
     if (busy) return;
-    const missing =
-      mode === "arrive"
-        ? [!address.trim() ? "the address" : ""]
-        : [
-            !address.trim() ? "the address" : "",
-            !day ? "the date" : "",
-            !arrived ? "the time arrived" : "",
-            !left ? "the time left" : "",
-            !sqft.trim() ? "the square feet" : "",
-            !asked ? "whether you were asked to leave" : "",
-          ];
-    const need = missing.filter(Boolean);
+    const need = mode === "arrive" ? (address.trim() ? [] : ["the address"]) : lackingManual;
     if (need.length) {
       setShowErr(true);
       toast(`Fill in ${need.join(", ")} first.`);
@@ -402,17 +623,29 @@ function ArriveForm({
     }
     setBusy(true);
     try {
-      const body: Record<string, string> = { mode, address, notes };
-      if (pin) {
-        body.lat = String(pin.lat);
-        body.lng = String(pin.lng);
+      const fd = new FormData();
+      fd.set("mode", mode);
+      fd.set("address", address);
+      fd.set("notes", notes);
+      const where = await pinForSave();
+      if (where) {
+        fd.set("lat", String(where.lat));
+        fd.set("lng", String(where.lng));
       }
-      if (mode === "done") Object.assign(body, { work_date: day, arrived, left, sqft, asked_to_leave: asked });
-      const { row } = await apiJson<{ row: Sidewalk }>("/api/sidewalks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      if (mode === "arrive" && photo) {
+        fd.set("photo_at", String(at ?? Date.now()));
+        fd.set("photo", await shrinkPhoto(photo), "before.jpg");
+      }
+      if (mode === "done" && beforeFile && afterFile) {
+        fd.set("work_date", day);
+        fd.set("arrived", arrived);
+        fd.set("left", left);
+        fd.set("sections", secsJson(secs));
+        fd.set("asked_to_leave", asked);
+        fd.set("photo", await shrinkPhoto(beforeFile), "before.jpg");
+        fd.set("after", await shrinkPhoto(afterFile), "after.jpg");
+      }
+      const { row } = await apiJson<{ row: Sidewalk }>("/api/sidewalks", { method: "POST", body: fd });
       reset();
       onCreated(row);
       toast(mode === "arrive" ? `Arrived at ${row.address}` : `Saved · ${row.address}`);
@@ -453,15 +686,22 @@ function ArriveForm({
             .slice(0, 3)
             .map((d) => `${fmtDay(d.work_date)} by ${d.done_by_name || d.created_by_name || "crew"}` + (d.status === "on_site" ? " (still on site)" : d.sqft !== null ? `, ${sqftText(d.sqft)}` : ""))
             .join("; ")}
-          . Make sure this isn't a repeat before you start.
+          . Make sure this isn&apos;t a repeat before you start.
         </div>
       )}
 
       {!manual && (
-        <button type="button" className={`${styles.photobtn} ${extra.bigBtn} ${busy ? styles.busy : ""}`} disabled={busy} onClick={() => void create("arrive")} data-testid="arrive">
-          Arrived
-          <small>Saves today&apos;s date and the time you got here</small>
-        </button>
+        <PhotoButton
+          disabled={busy}
+          text="Take before photo – Arrived"
+          sub={address.trim() ? "Saves today's date and the time you got here" : "Fill in the address first (or tap Use GPS)"}
+          locked={!address.trim()}
+          onBlocked={() => {
+            setShowErr(true);
+            toast("Fill in the address first (or tap Use GPS).");
+          }}
+          onPhoto={(f, at) => void create("arrive", f, at)}
+        />
       )}
 
       <details className={styles.details} open={manual} onToggle={(e) => setManual((e.currentTarget as HTMLDetailsElement).open)}>
@@ -484,12 +724,14 @@ function ArriveForm({
             <input id="sw-left" type="time" className={`${extra.time} ${showErr && !left ? extra.blank : ""}`} value={left} onChange={(e) => setLeft(e.target.value)} />
           </div>
         </div>
-        <SqftInput id="sw-sq" value={sqft} onChange={setSqft} invalid={showErr && !sqft.trim()} />
+        <SectionsInput idp="sw" rows={secs} setRows={setSecs} invalid={showErr} />
         <YesNo id="sw-ask" value={asked} onChange={setAsked} invalid={showErr && !asked} />
         <p className={extra.askNote}>{ASKED_RULE}</p>
         <NotesInput id="sw-notes" value={notes} onChange={setNotes} />
+        <PickPhoto label="Before photo" file={beforeFile} onFile={setBeforeFile} invalid={showErr} testid="manual-before" />
+        <PickPhoto label="After photo" file={afterFile} onFile={setAfterFile} invalid={showErr} testid="manual-after" />
         <button type="button" className={`${styles.btn} ${styles.block}`} style={{ marginTop: 14 }} disabled={busy} onClick={() => void create("done")} data-testid="save-done">
-          Save finished property
+          {busy ? "Saving..." : "Save finished property"}
         </button>
       </details>
 
@@ -539,10 +781,18 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
       ) : (
         shown.map((r) => {
           const min = minutesOnSite(r);
+          const away = minutesAway(r);
+          const src = sidewalkPhoto(r.after_photo || r.before_photo);
           return (
             <button key={r.id} type="button" className={styles.card} data-testid="sidewalk-card" onClick={() => onOpen(r.id)}>
+              {src ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className={styles.thumb} src={src} alt="" loading="lazy" />
+              ) : (
+                <span className={styles.thumb} />
+              )}
               <div>
-                <span className={`${styles.badge} ${r.status === "done" ? styles.bRemoved : styles.bInProgress}`}>{SIDEWALK_STATUS_LABEL[r.status]}</span>
+                <span className={`${styles.badge} ${r.status === "done" ? styles.bRemoved : styles.bInProgress}`}>{statusLabel(r)}</span>
                 {r.asked_to_leave && (
                   <span className={`${styles.badge} ${styles.bReported}`} style={{ marginLeft: 6 }}>
                     Asked to leave
@@ -550,7 +800,7 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
                 )}
                 <div className={styles.cardTitle}>{r.address}</div>
                 <div className={styles.cardMeta}>
-                  {[fmtDay(r.work_date), r.arrived_at ? `${fmtClock(r.arrived_at, tz)}${r.left_at ? `–${fmtClock(r.left_at, tz)}` : ""}` : "", min !== null ? fmtDur(min) : "", r.sqft !== null ? sqftText(r.sqft) : ""]
+                  {[fmtDay(r.work_date), r.arrived_at ? `${fmtClock(r.arrived_at, tz)}${r.left_at ? `–${fmtClock(r.left_at, tz)}` : ""}` : "", min !== null ? fmtDur(min) : "", away ? `${fmtDur(away)} away` : "", r.sqft !== null ? sqftText(r.sqft) : ""]
                     .filter(Boolean)
                     .join(" · ")}
                 </div>
@@ -590,20 +840,32 @@ function EditSheet({
   const [day, setDay] = useState(row.work_date);
   const [arrived, setArrived] = useState(clockOf(row.arrived_at, tz));
   const [left, setLeft] = useState(clockOf(row.left_at, tz));
-  const [sqft, setSqft] = useState(row.sqft === null ? "" : String(row.sqft));
+  const [secs, setSecs] = useState<SecRow[]>(() => secsFrom(row.sections));
   const [asked, setAsked] = useState<"" | "yes" | "no">(row.asked_to_leave === null ? "" : row.asked_to_leave ? "yes" : "no");
   const [notes, setNotes] = useState(row.notes ?? "");
   const [busy, setBusy] = useState(false);
+  const [viewer, setViewer] = useState<number | null>(null);
+  const legacy = row.sections === null ? row.sqft : null;
+  const shots: ViewerPhoto[] = [
+    { label: "Before", url: sidewalkPhoto(row.before_photo) },
+    { label: "After", url: sidewalkPhoto(row.after_photo) },
+  ].flatMap((x) => (x.url ? [{ label: x.label, url: x.url }] : []));
 
-  async function send(body: Record<string, string>, ok: string, close = true) {
+  /** The measurement fields: the boxes, or (for an old one-number row with the boxes left empty) its saved total. */
+  const area = (): Record<string, string> => ({ sections: secsJson(secs), sqft: secsBlank(secs) && legacy !== null ? String(legacy) : "" });
+
+  async function send(body: Record<string, string>, ok: string, close = true, photo?: { file: File; kind: "before" | "after"; at?: number }) {
     if (busy) return;
     setBusy(true);
     try {
-      const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(body)) fd.set(k, v);
+      if (photo) {
+        if (body.act !== "finish") fd.set("photo_kind", photo.kind);
+        fd.set("photo_at", String(photo.at ?? Date.now()));
+        fd.set("photo", await shrinkPhoto(photo.file), `${photo.kind}.jpg`);
+      }
+      const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, { method: "PATCH", body: fd });
       onSaved(saved);
       toast(ok);
       if (close) onClose();
@@ -615,7 +877,7 @@ function EditSheet({
   }
 
   function save() {
-    const body: Record<string, string> = { address, notes, sqft, asked_to_leave: asked };
+    const body: Record<string, string> = { address, notes, asked_to_leave: asked, ...area() };
     // Only send the date and times when they changed. Sending them unchanged rebuilt both times from the
     // minute shown, which dropped the seconds and could shift "minutes on site" by one on a notes-only edit.
     if (day !== row.work_date) body.work_date = day;
@@ -648,7 +910,7 @@ function EditSheet({
       }}
     >
       <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Property details">
-        <span className={`${styles.badge} ${done ? styles.bRemoved : styles.bInProgress}`}>{SIDEWALK_STATUS_LABEL[row.status]}</span>
+        <span className={`${styles.badge} ${done ? styles.bRemoved : styles.bInProgress}`}>{statusLabel(row)}</span>
         <h2>{row.address}</h2>
         <div className={styles.small}>
           {[row.created_by_name ? `Logged by ${row.created_by_name}` : "", done && row.done_by_name ? `Done by ${row.done_by_name}` : ""].filter(Boolean).join(" · ")}
@@ -685,7 +947,44 @@ function EditSheet({
           )}
         </div>
 
-        <SqftInput id="se-sq" value={sqft} onChange={setSqft} />
+        <span className={styles.lbl}>Photos</span>
+        <div className={styles.photos}>
+          {(["before", "after"] as const).map((k) => {
+            const url = sidewalkPhoto(k === "before" ? row.before_photo : row.after_photo);
+            const label = k === "before" ? "Before" : "After";
+            return (
+              <figure key={k}>
+                <figcaption>{label}</figcaption>
+                {url ? (
+                  <button type="button" className={styles.photoBtn} onClick={() => setViewer(shots.findIndex((x) => x.label === label))} aria-label={`View the ${label} photo full size`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt={`${label} photo`} loading="lazy" />
+                  </button>
+                ) : (
+                  <div className={styles.ph}>No photo</div>
+                )}
+                {(k === "before" || done) && (
+                  <label className={styles.addBtn} style={{ display: "block", marginTop: 6, fontSize: 13 }}>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      data-testid={`replace-${k}`}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) void send({}, url ? "Photo replaced" : "Photo added", false, { file: f, kind: k });
+                      }}
+                    />
+                    {url ? "Replace" : "Add"} {label.toLowerCase()} photo
+                  </label>
+                )}
+              </figure>
+            );
+          })}
+        </div>
+
+        <SectionsInput idp="se" rows={secs} setRows={setSecs} legacySqft={legacy} />
         <YesNo id="se-ask" value={asked} onChange={setAsked} />
         <NotesInput id="se-notes" value={notes} onChange={setNotes} />
 
@@ -704,16 +1003,18 @@ function EditSheet({
               Tapped Done by mistake? Put it back to On site
             </button>
           </div>
-        ) : (
-          <button
-            type="button"
-            className={`${styles.btn} ${styles.block}`}
-            style={{ marginTop: 10 }}
-            disabled={busy}
-            onClick={() => void send({ act: "finish", address, sqft, asked_to_leave: asked, notes }, "Done")}
-          >
-            Mark done (time left = now)
+        ) : pausedSince(row) ? (
+          <button type="button" className={`${styles.btn} ${styles.block}`} style={{ marginTop: 10 }} disabled={busy} onClick={() => void send({ act: "resume" }, "Timer running again", false)}>
+            Resume timer
           </button>
+        ) : (
+          <PhotoButton
+            go
+            disabled={busy}
+            text="Take after photo – Mark done"
+            sub="Saves the time you left"
+            onPhoto={(f, at) => void send({ act: "finish", address, asked_to_leave: asked, notes, ...area() }, "Done", true, { file: f, kind: "after", at })}
+          />
         )}
 
         {canDelete && (
@@ -722,6 +1023,7 @@ function EditSheet({
           </button>
         )}
       </div>
+      {viewer !== null && shots[viewer] && <PhotoViewer photos={shots} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} />}
     </div>
   );
 }
@@ -811,7 +1113,7 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
 
       {stillOnSite > 0 && (
         <div className={extra.warn}>
-          {stillOnSite} {stillOnSite === 1 ? "property is" : "properties are"} still marked On site in this period and left out below. Have the crew tap Done (or fix it in the List).
+          {stillOnSite} {stillOnSite === 1 ? "property is" : "properties are"} still on site or paused in this period and left out below. Have the crew tap Done (or fix it in the List).
         </div>
       )}
 
@@ -842,8 +1144,15 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
                   <td style={{ whiteSpace: "nowrap" }}>{fmtDay(r.work_date)}</td>
                   <td>{r.address}</td>
                   <td style={{ whiteSpace: "nowrap" }}>{fmtClock(r.arrived_at, tz)}</td>
-                  <td style={{ whiteSpace: "nowrap" }}>{fmtClock(r.left_at, tz)}</td>
-                  <td className={extra.num}>{r.sqft === null ? "" : r.sqft.toLocaleString("en-US")}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>
+                    {r.left_at && localDate(r.left_at, tz) !== r.work_date ? `${fmtDay(localDate(r.left_at, tz))}, ` : ""}
+                    {fmtClock(r.left_at, tz)}
+                    {minutesAway(r) > 0 && <div className={extra.secSmall}>{fmtDur(minutesAway(r))} away</div>}
+                  </td>
+                  <td className={extra.num}>
+                    {r.sqft === null ? "" : r.sqft.toLocaleString("en-US")}
+                    {r.sections && r.sections.length > 0 && <div className={extra.secSmall}>{sectionsText(r.sections)}</div>}
+                  </td>
                   <td className={r.asked_to_leave ? extra.yes : undefined}>{r.asked_to_leave === null ? "" : r.asked_to_leave ? "Yes" : "No"}</td>
                   <td>{r.notes ?? ""}</td>
                   <td>{r.done_by_name || r.created_by_name || ""}</td>
@@ -870,6 +1179,94 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
           Print / PDF
         </button>
       </div>
+
+      <MyMapsExport period={period} toast={toast} />
     </section>
+  );
+}
+
+/* ======================================================================
+   Google My Maps export (.kml with the before / after photos)
+   ====================================================================== */
+
+function MyMapsExport({ period, toast }: { period: Period; toast: Toast }) {
+  const [scope, setScope] = useState<"period" | "season">("season");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
+  const season = seasonOf(period.from);
+  const range = scope === "season" ? season : period;
+  const title = scope === "season" ? `Delinquent sidewalks · ${season.label}` : `Delinquent sidewalks · ${periodLabel(period)}`;
+
+  async function download() {
+    if (busy) return;
+    setBusy(true);
+    setResult(null);
+    try {
+      const res = await fetch(`/api/sidewalks/mymaps?from=${range.from}&to=${range.to}&title=${encodeURIComponent(title)}`, { cache: "no-store" });
+      if (!res.ok) {
+        let msg = `Download failed (${res.status}).`;
+        try {
+          msg = ((await res.json()) as { error?: string }).error || msg;
+        } catch {
+          /* not JSON */
+        }
+        throw new Error(msg);
+      }
+      const placed = Number(res.headers.get("X-Placed") || 0);
+      const noPin = Number(res.headers.get("X-No-Pin") || 0);
+      const missing = decodeURIComponent(res.headers.get("X-No-Pin-Addresses") || "");
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `delinquent-sidewalks_${range.from}_to_${range.to}.kml`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setResult(
+        `${placed} ${placed === 1 ? "pin" : "pins"} in the file.` +
+          (noPin ? ` ${noPin} could not be found by address, so ${noPin === 1 ? "it was" : "they were"} left out${missing ? `: ${missing}` : ""}. Check the address in the List, then download again.` : ""),
+      );
+    } catch (e) {
+      toast(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`${extra.mymaps} ${extra.noPrint}`} data-testid="mymaps">
+      <h3 style={{ margin: "0 0 6px", fontSize: 16 }}>Google My Maps</h3>
+      <div className={styles.hint} style={{ marginTop: 0 }}>
+        One pin per property, placed by its address, with its details and the before and after photos. Asked-to-leave pins are red.
+      </div>
+      <div className={styles.filters} style={{ marginTop: 10, marginBottom: 8 }}>
+        <select aria-label="What to put on the map" value={scope} onChange={(e) => setScope(e.target.value as "period" | "season")}>
+          <option value="season">Whole {season.label}</option>
+          <option value="period">Just {periodLabel(period)}</option>
+        </select>
+        <button type="button" className={styles.btn} disabled={busy} onClick={() => void download()} data-testid="download-kml">
+          {busy ? "Making file..." : "Download for My Maps (.kml)"}
+        </button>
+      </div>
+      {result && (
+        <div className={styles.hint} role="status">
+          {result}
+        </div>
+      )}
+      <details className={styles.details}>
+        <summary>How to put it on the map</summary>
+        <ol className={extra.steps}>
+          <li>
+            <b>First time:</b> open your map in Google My Maps → <b>Add layer</b> → <b>Import</b> → pick the file. Name the layer after the season.
+          </li>
+          <li>
+            <b>After that (to add new properties):</b> download again, then on that layer tap <b>⋮</b> → <b>Reimport and merge</b> → <b>Replace all
+            items</b> → pick the new file. The map&apos;s shared link stays the same.
+          </li>
+          <li>Tap a pin to see the details and the photos. My Maps can&apos;t update itself, so do this whenever you want the map current (e.g. at the end of each day or period).</li>
+        </ol>
+      </details>
+    </div>
   );
 }
