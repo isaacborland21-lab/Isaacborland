@@ -7,7 +7,7 @@ import { Sidewalk, canReportSidewalks, canUseSidewalks } from "@/lib/sidewalks";
 // Server-only helpers for the Delinquent sidewalks API routes. Never import from a client component.
 
 export const SIDEWALK_COLS =
-  "id, status, address, lat, lng, work_date, arrived_at, left_at, sqft, sections, asked_to_leave, notes, before_photo, after_photo, created_at, created_by, created_by_name, done_by_name";
+  "id, status, address, lat, lng, work_date, arrived_at, left_at, breaks, sqft, sections, asked_to_leave, notes, before_photo, after_photo, created_at, created_by, created_by_name, done_by_name";
 
 export type SidewalkWho = { userId: string; owner: boolean; name: string; /** may open the period report */ canReport: boolean };
 
@@ -41,6 +41,7 @@ export function toSidewalk(row: Record<string, unknown>, userId: string): Sidewa
     lng: r.lng === null || r.lng === undefined ? null : Number(r.lng),
     sqft: r.sqft === null || r.sqft === undefined ? null : Number(r.sqft),
     sections: Array.isArray(r.sections) && r.sections.length > 0 ? r.sections.map((x) => ({ l: Number(x.l), w: Number(x.w) })) : null,
+    breaks: Array.isArray(r.breaks) && r.breaks.length > 0 ? r.breaks.map((b) => ({ out: String(b.out), back: b.back ? String(b.back) : null })) : null,
     before_photo: r.before_photo ?? null,
     after_photo: r.after_photo ?? null,
     work_date: String(r.work_date).slice(0, 10),

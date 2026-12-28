@@ -30,3 +30,6 @@ alter table public.sidewalk_jobs enable row level security;
 alter table public.sidewalk_jobs add column if not exists sections jsonb;
 alter table public.sidewalk_jobs add column if not exists before_photo text;
 alter table public.sidewalk_jobs add column if not exists after_photo text;
+
+-- 2026-12-28: pausing a job. A list of times away: [{out, back}], back is null while still away.
+alter table public.sidewalk_jobs add column if not exists breaks jsonb;
