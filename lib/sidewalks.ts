@@ -699,8 +699,8 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
 //
 // Google My Maps has no API, so nothing can drop pins into a map by itself. Instead the Report downloads a .kml
 // file, and in My Maps the layer's "Reimport and merge -> Replace all items" swaps in the new file (the map's shared
-// link stays the same). Each pin carries the details plus the before / after photos: as gx_media_links (what My Maps
-// itself uses for a place's photos) and as plain links in the description, so they're reachable either way.
+// link stays the same). Photos are written the way My Maps writes them in its own exports: <img> tags at the top of the
+// description plus gx_media_links. Plain web addresses in the text or the data columns only show up as links.
 
 /** The snow season a day falls in: July 1 to June 30 (one My Maps layer per season covers every half-month). */
 export function seasonOf(day: string): Period & { label: string } {
@@ -754,15 +754,12 @@ export function buildSidewalkKml(
         `Asked to leave: ${asked}`,
         r.done_by_name || r.created_by_name ? `Done by ${r.done_by_name || r.created_by_name}` : "",
         r.notes ? `Notes: ${r.notes}` : "",
-        r.before_photo ? `Before photo: ${url(r.before_photo)}` : "",
-        r.after_photo ? `After photo: ${url(r.after_photo)}` : "",
-        r.photos.length ? `Extra photos: ${r.photos.map((p) => url(p.name)).join(" ")}` : "",
       ]
         .filter(Boolean)
-        .join("\n");
+        .map(xml)
+        .join("<br>");
     });
     const list = (f: (r: Sidewalk) => string) => visits.map(f).filter(Boolean).join("; ");
-    const links = (f: (r: Sidewalk) => string | null) => visits.map((r) => url(f(r))).filter(Boolean).join(" ");
     const askedAny = visits.some((r) => r.asked_to_leave === true);
     const data: [string, string][] = [
       ["Date", list((r) => r.work_date)],
@@ -770,20 +767,20 @@ export function buildSidewalkKml(
       ["Measurements", list((r) => sectionsText(r.sections))],
       ["Asked to leave", askedAny ? "Yes" : visits.some((r) => r.asked_to_leave === false) ? "No" : ""],
       ["Done by", Array.from(new Set(visits.map((r) => r.done_by_name || r.created_by_name || "").filter(Boolean))).join(", ")],
-      ["Before photo", links((r) => r.before_photo)],
-      ["After photo", links((r) => r.after_photo)],
-      ["Extra photos", visits.flatMap((r) => r.photos.map((p) => url(p.name))).join(" ")],
     ];
-    const media = visits.flatMap((r) => [url(r.before_photo), url(r.after_photo), ...r.photos.map((p) => url(p.name))]).filter(Boolean).join(" ");
+    const media = visits.flatMap((r) => [url(r.before_photo), url(r.after_photo), ...r.photos.map((p) => url(p.name))]).filter(Boolean);
+    const pictures = media.map((u) => `<img src="${xml(u)}" height="200" width="auto" />`);
+    // inside CDATA the text is HTML; xml() has escaped every ">" so it can't end the block early
+    const description = [...pictures, ...about].join("<br><br>");
     marks.push(
       [
         "    <Placemark>",
         `      <name>${xml(address)}</name>`,
-        `      <description>${xml(about.join("\n\n"))}</description>`,
+        `      <description><![CDATA[${description}]]></description>`,
         `      <styleUrl>#${askedAny ? "asked" : "done"}</styleUrl>`,
         "      <ExtendedData>",
         ...data.map(([k, v]) => `        <Data name="${xml(k)}"><value>${xml(v)}</value></Data>`),
-        ...(media ? [`        <Data name="gx_media_links"><value>${xml(media)}</value></Data>`] : []),
+        ...(media.length ? [`        <Data name="gx_media_links"><value><![CDATA[${media.join(" ")}]]></value></Data>`] : []),
         "      </ExtendedData>",
         `      <Point><coordinates>${pin.lng},${pin.lat},0</coordinates></Point>`,
         "    </Placemark>",
