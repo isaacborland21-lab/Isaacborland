@@ -33,7 +33,7 @@ export async function requireSnowInvoice(): Promise<{ userId: string; name: stri
 
 /** A friendlier message when snow_invoicing.sql hasn't been run yet. */
 export function invoiceDbError(message: string): NextResponse {
-  if (/snow_(clients|billing_lines|invoices)|client_id|price_cents|price_deep_cents|rate_deep_cents|\bdeep\b/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
+  if (/snow_(clients|billing_lines|invoices)|client_id|price_cents|price_deep_cents|rate_deep_cents|bill_with_id|\bdeep\b/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
     return fail("Snow invoicing isn't set up in the database yet. Run supabase/snow_invoicing.sql in the Supabase SQL editor.", 500);
   }
   return fail(message, 500);
@@ -103,9 +103,9 @@ export async function loadClients(db: Db): Promise<SnowClient[]> {
   return (res.data ?? []).map((r) => toClient(r as Record<string, unknown>));
 }
 
-/** Each spot's client and per-push price. */
+/** Each spot's client, per-push prices, and which spots bill together. */
 export async function loadAssignments(db: Db): Promise<Assignments> {
-  const res = await db.from("snow_dispatch_places").select("id, client_id, price_cents, price_deep_cents");
+  const res = await db.from("snow_dispatch_places").select("id, name, address, client_id, price_cents, price_deep_cents, bill_with_id");
   if (res.error) throw new Error(res.error.message);
   const placeClient = new Map<number, number | null>();
   const placePrice = new Map<number, number | null>();
@@ -116,7 +116,17 @@ export async function loadAssignments(db: Db): Promise<Assignments> {
     placePrice.set(Number(r.id), num(r.price_cents));
     placeDeepPrice.set(Number(r.id), num(r.price_deep_cents));
   }
-  return { placeClient, placePrice, placeDeepPrice };
+  const rows = (res.data ?? []) as Record<string, unknown>[];
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  const placeGroup: Assignments["placeGroup"] = new Map();
+  for (const r of rows) {
+    const main = r.bill_with_id === null ? undefined : byId.get(Number(r.bill_with_id));
+    if (!main) continue;
+    const g = { id: Number(main.id), name: String(main.name ?? ""), address: (main.address as string | null) ?? null };
+    placeGroup.set(g.id, g);
+    placeGroup.set(Number(r.id), g);
+  }
+  return { placeClient, placePrice, placeDeepPrice, placeGroup };
 }
 
 /** Lines whose finish falls in `month` (in `tz`). Reads a day either side in UTC, then filters exactly. */
