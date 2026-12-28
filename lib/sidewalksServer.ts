@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/currentUser";
 import { Db, fail, loadSettings } from "@/lib/graffitiServer";
@@ -6,7 +7,7 @@ import { Sidewalk, canReportSidewalks, canUseSidewalks } from "@/lib/sidewalks";
 // Server-only helpers for the Delinquent sidewalks API routes. Never import from a client component.
 
 export const SIDEWALK_COLS =
-  "id, status, address, lat, lng, work_date, arrived_at, left_at, sqft, asked_to_leave, notes, created_at, created_by, created_by_name, done_by_name";
+  "id, status, address, lat, lng, work_date, arrived_at, left_at, sqft, sections, asked_to_leave, notes, before_photo, after_photo, created_at, created_by, created_by_name, done_by_name";
 
 export type SidewalkWho = { userId: string; owner: boolean; name: string; /** may open the period report */ canReport: boolean };
 
@@ -39,6 +40,9 @@ export function toSidewalk(row: Record<string, unknown>, userId: string): Sidewa
     lat: r.lat === null || r.lat === undefined ? null : Number(r.lat),
     lng: r.lng === null || r.lng === undefined ? null : Number(r.lng),
     sqft: r.sqft === null || r.sqft === undefined ? null : Number(r.sqft),
+    sections: Array.isArray(r.sections) && r.sections.length > 0 ? r.sections.map((x) => ({ l: Number(x.l), w: Number(x.w) })) : null,
+    before_photo: r.before_photo ?? null,
+    after_photo: r.after_photo ?? null,
     work_date: String(r.work_date).slice(0, 10),
     mine: created_by === userId,
   };
@@ -53,3 +57,31 @@ export function dbError(message: string): NextResponse {
 }
 
 export const noStore = { "Cache-Control": "no-store, must-revalidate" };
+
+// ---------- Public photo links (for Google My Maps) ----------
+//
+// Photos sit in a private bucket. Google My Maps has to fetch them without signing in, so each photo gets its own
+// link with a signature: /api/sidewalks/mymaps/photo/<sig>/<name>.jpg. Only names this server signed open, and only
+// sidewalk photos are ever signed. The key comes from the Supabase service key, so rotating that key kills every link.
+
+function photoKey(): string {
+  const k = process.env.SIDEWALK_PHOTO_LINK_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!k) throw new Error("No key to sign photo links with.");
+  return k;
+}
+
+export function photoSig(name: string): string {
+  return createHmac("sha256", photoKey()).update(`sidewalk-photo:${name}`).digest("hex").slice(0, 32);
+}
+
+export function checkPhotoSig(name: string, sig: string): boolean {
+  if (!/^[a-f0-9]{32}$/.test(sig)) return false;
+  const want = Buffer.from(photoSig(name), "hex");
+  const got = Buffer.from(sig, "hex");
+  return want.length === got.length && timingSafeEqual(want, got);
+}
+
+/** The public link for one photo, on whatever host the request came in on. */
+export function publicPhotoUrl(origin: string, name: string): string {
+  return `${origin}/api/sidewalks/mymaps/photo/${photoSig(name)}/${encodeURIComponent(name)}`;
+}
