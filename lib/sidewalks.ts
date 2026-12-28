@@ -30,6 +30,8 @@ export type Sidewalk = {
   work_date: string;
   arrived_at: string | null;
   left_at: string | null;
+  /** Times the crew paused the job and went away, oldest first. The last one has back: null while still away. */
+  breaks: Break[] | null;
   sqft: number | null;
   /** Asked to leave by the owner before the work was finished. Null until answered. */
   asked_to_leave: boolean | null;
@@ -227,13 +229,49 @@ export function visitTimes(day: string, arrived: string | undefined, left: strin
   return { ok: true, arrived_at: iso(arrivedMs), left_at: iso(leftMs) };
 }
 
-/** Whole minutes on site, or null while still there. */
-export function minutesOnSite(r: Pick<Sidewalk, "arrived_at" | "left_at">): number | null {
+// ---------- Pausing (leave and come back) ----------
+
+/** One stretch away from the property. back is null while the crew is still away. */
+export type Break = { out: string; back: string | null };
+export const MAX_BREAKS = 50;
+
+/** When the current pause started, or null when the clock is running (or the job is done). */
+export function pausedSince(r: { status: SidewalkStatus; breaks?: Break[] | null }): string | null {
+  if (r.status !== "on_site" || !r.breaks || r.breaks.length === 0) return null;
+  const last = r.breaks[r.breaks.length - 1];
+  return last.back === null ? last.out : null;
+}
+
+/** Milliseconds spent away between two moments. Only the part of a break inside the visit counts. */
+export function awayMs(breaks: Break[] | null | undefined, fromMs: number, toMs: number): number {
+  return (breaks ?? []).reduce((n, b) => {
+    const start = Math.max(fromMs, Date.parse(b.out));
+    const end = Math.min(toMs, b.back === null ? toMs : Date.parse(b.back));
+    return end > start ? n + (end - start) : n;
+  }, 0);
+}
+
+/** Milliseconds actually worked so far: arrival to now (or to the time left), minus time away. */
+export function workedMs(r: { arrived_at: string | null; left_at: string | null; breaks?: Break[] | null }, nowMs: number): number {
+  if (!r.arrived_at) return 0;
+  const a = Date.parse(r.arrived_at);
+  const b = r.left_at ? Date.parse(r.left_at) : nowMs;
+  return Math.max(0, b - a - awayMs(r.breaks, a, b));
+}
+
+/** Whole minutes away during a finished visit (0 when it was never paused). */
+export function minutesAway(r: { arrived_at: string | null; left_at: string | null; breaks?: Break[] | null }): number {
+  if (!r.arrived_at || !r.left_at) return 0;
+  return Math.round(awayMs(r.breaks, Date.parse(r.arrived_at), Date.parse(r.left_at)) / 60_000);
+}
+
+/** Whole minutes on site not counting time away, or null while still there. */
+export function minutesOnSite(r: { arrived_at: string | null; left_at: string | null; breaks?: Break[] | null }): number | null {
   if (!r.arrived_at || !r.left_at) return null;
   const a = Date.parse(r.arrived_at);
   const b = Date.parse(r.left_at);
   if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
-  return Math.round((b - a) / 60_000);
+  return Math.round(workedMs(r, b) / 60_000);
 }
 
 function parseCoord(v: string | undefined, limit: number): number | null {
@@ -327,12 +365,58 @@ export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string)
 
 // ---------- Update ----------
 
-export type CurrentSidewalk = Pick<Sidewalk, "status" | "work_date" | "arrived_at" | "left_at" | "sqft" | "asked_to_leave">;
+export type CurrentSidewalk = Pick<Sidewalk, "status" | "work_date" | "arrived_at" | "left_at" | "sqft" | "asked_to_leave"> & { breaks?: Break[] | null };
 
-export type SidewalkPatch = Partial<Omit<NewSidewalk, "arrived_at"> & { arrived_at: string }>;
+export type SidewalkPatch = Partial<Omit<NewSidewalk, "arrived_at"> & { arrived_at: string; breaks: Break[] | null }>;
+
+/**
+ * Edited times on a visit that was paused. It can run past midnight or over several days, so the time left stays on
+ * the day it was saved on (moved along when the date of removal moves), and the breaks move with the date.
+ */
+function pausedVisitTimes(
+  row: CurrentSidewalk,
+  breaks: Break[],
+  day: string,
+  fields: Fields,
+  status: SidewalkStatus,
+  tz: string,
+): Ok<{ arrived_at: string; left_at: string | null; breaks: Break[] }> | Fail {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(fields, k);
+  const moved = Date.parse(day) - Date.parse(row.work_date);
+  const shift = (isoStr: string) => {
+    if (moved === 0) return isoStr;
+    const newDay = new Date(Date.parse(localDate(isoStr, tz)) + moved).toISOString().slice(0, 10);
+    const clock = parseClock(clockOf(isoStr, tz)) ?? 0;
+    return iso(zonedMs(newDay, clock, tz) + (Date.parse(isoStr) % 60_000));
+  };
+  let arrived_at = row.arrived_at ? shift(row.arrived_at) : null;
+  if (has("arrived") || !arrived_at) {
+    const a = parseClock(fields.arrived);
+    if (a === null) return { ok: false, error: "Enter the time you arrived." };
+    arrived_at = iso(zonedMs(day, a, tz));
+  }
+  const shifted = breaks.map((b) => ({ out: shift(b.out), back: b.back === null ? null : shift(b.back) }));
+  if (status === "on_site") return { ok: true, arrived_at, left_at: null, breaks: shifted };
+  let left_at = row.left_at ? shift(row.left_at) : null;
+  if (has("left") || !left_at) {
+    const l = parseClock(fields.left);
+    if (l === null) return { ok: false, error: "Enter the time you left." };
+    const leftDay = left_at ? localDate(left_at, tz) : day;
+    let ms = zonedMs(leftDay, l, tz);
+    if (ms < Date.parse(arrived_at)) ms = zonedMs(nextDay(leftDay), l, tz);
+    left_at = iso(ms);
+  }
+  const worked = workedMs({ arrived_at, left_at, breaks: shifted }, 0);
+  if (Date.parse(left_at) < Date.parse(arrived_at) || worked > MAX_VISIT_MIN * 60_000) {
+    return { ok: false, error: "Time left is before time arrived. Check both times (and AM / PM)." };
+  }
+  return { ok: true, arrived_at, left_at, breaks: shifted };
+}
 
 /**
  * act "finish": tap Done on a visit in progress. Stamps the time left as now; square feet and the yes/no are required.
+ * act "pause": leaving but coming back. Stops the clock; anything already typed can be sent along so it isn't lost.
+ * act "resume": back at the property. The time away is never counted as time on site.
  * act "reopen": back to On site (a mis-tap on Done). Keeps everything typed; clears the time left.
  * Otherwise: an edit. Any of address, work_date, arrived, left (clock times), sqft, asked_to_leave, notes.
  * A finished visit must still have its square feet, yes/no and both times after the edit.
@@ -363,10 +447,25 @@ export function computeSidewalkUpdate(row: CurrentSidewalk, fields: Fields, nowM
   let status: SidewalkStatus = row.status;
   if (fields.act === "finish") {
     if (row.status === "done") return { ok: false, error: "This property is already marked done." };
+    if (pausedSince(row)) return { ok: false, error: "This job is paused. Resume it first, then finish." };
     status = "done";
     let left = nowMs;
     if (row.arrived_at) left = Math.max(left, Date.parse(row.arrived_at));
+    // the after photo can carry a slightly older time than the tap on Resume
+    for (const b of row.breaks ?? []) if (b.back) left = Math.max(left, Date.parse(b.back));
     patch.left_at = iso(left);
+  } else if (fields.act === "pause") {
+    if (row.status === "done") return { ok: false, error: "This property is already marked done." };
+    if (pausedSince(row)) return { ok: false, error: "This job is already paused." };
+    const breaks = row.breaks ?? [];
+    if (breaks.length >= MAX_BREAKS) return { ok: false, error: "This job has been paused too many times." };
+    let out = nowMs;
+    if (row.arrived_at) out = Math.max(out, Date.parse(row.arrived_at));
+    patch.breaks = [...breaks, { out: iso(out), back: null }];
+  } else if (fields.act === "resume") {
+    const since = pausedSince(row);
+    if (!since) return { ok: false, error: "This job isn't paused." };
+    patch.breaks = [...(row.breaks ?? []).slice(0, -1), { out: since, back: iso(Math.max(nowMs, Date.parse(since))) }];
   } else if (fields.act === "reopen") {
     if (row.status !== "done") return { ok: false, error: "This property is not marked done." };
     status = "on_site";
@@ -382,9 +481,11 @@ export function computeSidewalkUpdate(row: CurrentSidewalk, fields: Fields, nowM
     let left = has("left") ? fields.left : clockOf(row.left_at, tz);
     if (status === "on_site") left = ""; // still there: no time left yet
     if (status === "done" && (left ?? "").trim() === "") return { ok: false, error: "Enter the time you left." };
-    const t = visitTimes(day.day, arrived, left, tz);
+    const paused = row.breaks && row.breaks.length > 0 ? pausedVisitTimes(row, row.breaks, day.day, fields, status, tz) : null;
+    const t = paused ?? visitTimes(day.day, arrived, left, tz);
     if (!t.ok) return t;
     if (t.left_at !== null && Date.parse(t.left_at) > nowMs + 5 * 60_000) return { ok: false, error: "Time left can't be in the future." };
+    if (paused && paused.ok && day.day !== row.work_date) patch.breaks = paused.breaks;
     if (day.day !== row.work_date) patch.work_date = day.day;
     if (t.arrived_at !== row.arrived_at) patch.arrived_at = t.arrived_at;
     if (status === "done" && t.left_at !== row.left_at) patch.left_at = t.left_at;
@@ -555,6 +656,7 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
     "Other Notes",
     "Done By",
     "Measurements (L x W ft)",
+    "Minutes Away (paused)",
   ];
   const lines = [head.map(csvCell).join(",")];
   const done = sortForReport(rows.filter((r) => r.status === "done"));
@@ -571,13 +673,14 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
         csvSafe(r.notes),
         csvSafe(r.done_by_name || r.created_by_name),
         sectionsText(r.sections),
+        minutesAway(r) || "",
       ]
         .map(csvCell)
         .join(","),
     );
   }
   const t = totals(done);
-  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} ${t.properties === 1 ? "property" : "properties"}`, "", ""].map(csvCell).join(","));
+  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} ${t.properties === 1 ? "property" : "properties"}`, "", "", done.reduce((n, r) => n + minutesAway(r), 0) || ""].map(csvCell).join(","));
   return lines.join("\r\n") + "\r\n";
 }
 
@@ -603,52 +706,76 @@ const xml = (s: string | number | null | undefined) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-export type KmlResult = { kml: string; placed: number; noPin: Sidewalk[] };
+export type KmlResult = { kml: string; placed: number; noPin: string[] };
 
 /**
- * Finished properties with a map pin, oldest first. `photoUrl` turns a stored photo name into a public link
- * (the server signs it, see lib/sidewalksServer.ts). Pins where the owner asked the crew to leave are red.
+ * One pin per property, placed by its typed address (`pinFor` looks the spot up; the phone's and photos' locations are
+ * not used). A property done more than once gets one pin listing every visit. `photoUrl` turns a stored photo name into
+ * a public link (the server signs it, see lib/sidewalksServer.ts). Red when the owner asked the crew to leave.
  */
-export function buildSidewalkKml(rows: Sidewalk[], o: { tz: string; title: string; photoUrl: (name: string) => string }): KmlResult {
-  const done = sortForReport(rows.filter((r) => r.status === "done"));
-  const placed = done.filter((r) => r.lat !== null && r.lng !== null);
-  const noPin = done.filter((r) => r.lat === null || r.lng === null);
-  const marks = placed.map((r) => {
-    const min = minutesOnSite(r);
-    const before = r.before_photo ? o.photoUrl(r.before_photo) : "";
-    const after = r.after_photo ? o.photoUrl(r.after_photo) : "";
-    const asked = r.asked_to_leave === null ? "" : r.asked_to_leave ? "Yes" : "No";
-    const lines = [
-      `${fmtDay(r.work_date)}, ${r.work_date.slice(0, 4)} · ${clock12(r.arrived_at, o.tz)}–${clock12(r.left_at, o.tz)}${min !== null ? ` (${min} min)` : ""}`,
-      `${r.sqft === null ? "?" : r.sqft.toLocaleString("en-US")} sq ft${r.sections && r.sections.length ? ` (${sectionsText(r.sections)} ft)` : ""}`,
-      `Asked to leave: ${asked || "-"}`,
-      r.done_by_name || r.created_by_name ? `Done by ${r.done_by_name || r.created_by_name}` : "",
-      r.notes ? `Notes: ${r.notes}` : "",
-      before ? `Before photo: ${before}` : "",
-      after ? `After photo: ${after}` : "",
-    ].filter(Boolean);
+export function buildSidewalkKml(
+  rows: Sidewalk[],
+  o: { tz: string; title: string; photoUrl: (name: string) => string; keyOf: (address: string) => string; pinFor: (address: string) => { lat: number; lng: number } | null },
+): KmlResult {
+  const groups = new Map<string, Sidewalk[]>();
+  for (const r of sortForReport(rows.filter((x) => x.status === "done"))) {
+    const key = o.keyOf(r.address);
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  const noPin: string[] = [];
+  const marks: string[] = [];
+  const url = (name: string | null) => (name ? o.photoUrl(name) : "");
+  groups.forEach((visits) => {
+    const address = visits[visits.length - 1].address;
+    const pin = o.pinFor(address);
+    if (!pin) {
+      noPin.push(address);
+      return;
+    }
+    const about = visits.map((r) => {
+      const min = minutesOnSite(r);
+      const away = minutesAway(r);
+      const asked = r.asked_to_leave === null ? "-" : r.asked_to_leave ? "Yes" : "No";
+      const leftDay = r.left_at ? localDate(r.left_at, o.tz) : r.work_date;
+      return [
+        `${fmtDay(r.work_date)}, ${r.work_date.slice(0, 4)} \u00b7 ${clock12(r.arrived_at, o.tz)}\u2013${leftDay !== r.work_date ? `${fmtDay(leftDay)}, ` : ""}${clock12(r.left_at, o.tz)}${min !== null ? ` (${min} min${away ? `, plus ${away} min away` : ""})` : ""}`,
+        `${r.sqft === null ? "?" : r.sqft.toLocaleString("en-US")} sq ft${r.sections && r.sections.length ? ` (${sectionsText(r.sections)} ft)` : ""}`,
+        `Asked to leave: ${asked}`,
+        r.done_by_name || r.created_by_name ? `Done by ${r.done_by_name || r.created_by_name}` : "",
+        r.notes ? `Notes: ${r.notes}` : "",
+        r.before_photo ? `Before photo: ${url(r.before_photo)}` : "",
+        r.after_photo ? `After photo: ${url(r.after_photo)}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    });
+    const list = (f: (r: Sidewalk) => string) => visits.map(f).filter(Boolean).join("; ");
+    const links = (f: (r: Sidewalk) => string | null) => visits.map((r) => url(f(r))).filter(Boolean).join(" ");
+    const askedAny = visits.some((r) => r.asked_to_leave === true);
     const data: [string, string][] = [
-      ["Date", r.work_date],
-      ["Square feet", r.sqft === null ? "" : String(r.sqft)],
-      ["Measurements", sectionsText(r.sections)],
-      ["Asked to leave", asked],
-      ["Done by", r.done_by_name || r.created_by_name || ""],
-      ["Before photo", before],
-      ["After photo", after],
+      ["Date", list((r) => r.work_date)],
+      ["Square feet", list((r) => (r.sqft === null ? "" : String(r.sqft)))],
+      ["Measurements", list((r) => sectionsText(r.sections))],
+      ["Asked to leave", askedAny ? "Yes" : visits.some((r) => r.asked_to_leave === false) ? "No" : ""],
+      ["Done by", Array.from(new Set(visits.map((r) => r.done_by_name || r.created_by_name || "").filter(Boolean))).join(", ")],
+      ["Before photo", links((r) => r.before_photo)],
+      ["After photo", links((r) => r.after_photo)],
     ];
-    const media = [before, after].filter(Boolean).join(" ");
-    return [
-      "    <Placemark>",
-      `      <name>${xml(r.address)}</name>`,
-      `      <description>${xml(lines.join("\n"))}</description>`,
-      `      <styleUrl>#${r.asked_to_leave ? "asked" : "done"}</styleUrl>`,
-      "      <ExtendedData>",
-      ...data.map(([k, v]) => `        <Data name="${xml(k)}"><value>${xml(v)}</value></Data>`),
-      ...(media ? [`        <Data name="gx_media_links"><value>${xml(media)}</value></Data>`] : []),
-      "      </ExtendedData>",
-      `      <Point><coordinates>${r.lng},${r.lat},0</coordinates></Point>`,
-      "    </Placemark>",
-    ].join("\n");
+    const media = visits.flatMap((r) => [url(r.before_photo), url(r.after_photo)]).filter(Boolean).join(" ");
+    marks.push(
+      [
+        "    <Placemark>",
+        `      <name>${xml(address)}</name>`,
+        `      <description>${xml(about.join("\n\n"))}</description>`,
+        `      <styleUrl>#${askedAny ? "asked" : "done"}</styleUrl>`,
+        "      <ExtendedData>",
+        ...data.map(([k, v]) => `        <Data name="${xml(k)}"><value>${xml(v)}</value></Data>`),
+        ...(media ? [`        <Data name="gx_media_links"><value>${xml(media)}</value></Data>`] : []),
+        "      </ExtendedData>",
+        `      <Point><coordinates>${pin.lng},${pin.lat},0</coordinates></Point>`,
+        "    </Placemark>",
+      ].join("\n"),
+    );
   });
   const style = (id: string, color: string) =>
     `    <Style id="${id}"><IconStyle><color>${color}</color><scale>1.1</scale><Icon><href>https://www.gstatic.com/mapspro/images/stock/503-wht-blank_maps.png</href></Icon></IconStyle></Style>`;
@@ -664,5 +791,5 @@ export function buildSidewalkKml(rows: Sidewalk[], o: { tz: string; title: strin
     "</kml>",
     "",
   ].join("\n");
-  return { kml, placed: placed.length, noPin };
+  return { kml, placed: marks.length, noPin };
 }
