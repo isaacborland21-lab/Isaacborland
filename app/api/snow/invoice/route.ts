@@ -71,7 +71,7 @@ export async function GET(request: Request) {
 
     if (url.searchParams.get("format") === "spots") {
       const [places, locs, routes] = await Promise.all([
-        db.from("snow_dispatch_places").select("id, name, address, client_id, price_cents, price_deep_cents, bill_with_id").order("name", { ascending: true }),
+        db.from("snow_dispatch_places").select("id, name, address, client_id, price_cents, price_deep_cents, bill_with_id, bill_once_daily").order("name", { ascending: true }),
         db.from("snow_dispatch_locations").select("place_id, route_id"),
         db.from("snow_dispatch_routes").select("id, name"),
       ]);
@@ -94,6 +94,7 @@ export async function GET(request: Request) {
           price_cents: r.price_cents === null ? null : Number(r.price_cents),
           price_deep_cents: r.price_deep_cents === null || r.price_deep_cents === undefined ? null : Number(r.price_deep_cents),
           bill_with_id: r.bill_with_id === null || r.bill_with_id === undefined ? null : Number(r.bill_with_id),
+          bill_once_daily: r.bill_once_daily === true,
           routes: routesOf.get(Number(r.id)) ?? [],
         };
       });
@@ -169,6 +170,7 @@ export async function GET(request: Request) {
  *   spot_client   { place_ids: [], client_id | null }
  *   spot_price    { place_id, price | "", deep? }  per-push price for one spot ("" = use the client's rate); deep = the 4"+ price
  *   spot_link     { place_id, with_id | null }   bill this spot together with another one, once per day (null = on its own)
+ *   spot_once     { place_id, once }        true = bill this spot once per day however many crews finish it
  *   day_deep      { date, deep }            mark every open push finished that day as a 4"+ storm (or not)
  *   line_set      { id, client_id?, amount?, excluded?, deep? }   only lines not on a sent invoice
  *   line_add      { date, client_id, place_name, description, amount }
@@ -286,6 +288,14 @@ export async function POST(request: Request) {
           if (rows.some((r) => Number(r.bill_with_id) === id)) return fail("Other spots bill with this one. Unlink them first.", 409);
         }
         const up = await db.from("snow_dispatch_places").update({ bill_with_id: withId }).eq("id", id).select("id").single();
+        if (up.error) return invoiceDbError(up.error.message);
+        return NextResponse.json({ ok: true });
+      }
+
+      case "spot_once": {
+        const id = idOf(body.place_id);
+        if (!id) return fail("Bad spot.", 400);
+        const up = await db.from("snow_dispatch_places").update({ bill_once_daily: body.once === true }).eq("id", id).select("id").single();
         if (up.error) return invoiceDbError(up.error.message);
         return NextResponse.json({ ok: true });
       }
