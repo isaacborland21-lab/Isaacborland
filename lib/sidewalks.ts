@@ -698,8 +698,8 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
 // ---------- Google My Maps (KML) ----------
 //
 // Google My Maps has no API, so nothing can drop pins into a map by itself. Instead the Report downloads a .kml
-// file, and in My Maps the layer's "Reimport and merge -> Replace all items" swaps in the new file (the map's shared
-// link stays the same). Photos are written the way My Maps writes them in its own exports: <img> tags at the top of the
+// file, which goes into the map as a new layer each time and the old layer is deleted (the map's shared link stays the
+// same). "Reimport and merge" into the old layer drops the photos. Photos are written the way My Maps writes them in its own exports: <img> tags at the top of the
 // description plus gx_media_links. Plain web addresses in the text or the data columns only show up as links.
 
 /** The snow season a day falls in: July 1 to June 30 (one My Maps layer per season covers every half-month). */
@@ -717,11 +717,19 @@ const xml = (s: string | number | null | undefined) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
+/** "28 Michael Grove, 12/31, 2:55-3:01": address, date, time arrived - time left (no AM / PM). */
+export function pinTitle(address: string, r: Pick<Sidewalk, "work_date" | "arrived_at" | "left_at">, tz: string): string {
+  const [, m, d] = r.work_date.split("-").map(Number);
+  const time = (isoStr: string | null) => clock12(isoStr, tz).replace(/\s*[AP]M$/i, "");
+  const times = [time(r.arrived_at), time(r.left_at)].filter(Boolean).join("-");
+  return [address, `${m}/${d}`, times].filter(Boolean).join(", ");
+}
+
 export type KmlResult = { kml: string; placed: number; noPin: string[] };
 
 /**
  * One pin per property, placed by its typed address (`pinFor` looks the spot up; the phone's and photos' locations are
- * not used). A property done more than once gets one pin listing every visit. `photoUrl` turns a stored photo name into
+ * not used). A property done more than once gets one pin, titled with the newest visit and listing every visit. `photoUrl` turns a stored photo name into
  * a public link (the server signs it, see lib/sidewalksServer.ts). Red when the owner asked the crew to leave.
  */
 export function buildSidewalkKml(
@@ -737,7 +745,8 @@ export function buildSidewalkKml(
   const marks: string[] = [];
   const url = (name: string | null) => (name ? o.photoUrl(name) : "");
   groups.forEach((visits) => {
-    const address = visits[visits.length - 1].address;
+    const newest = visits[visits.length - 1];
+    const address = newest.address;
     const pin = o.pinFor(address);
     if (!pin) {
       noPin.push(address);
@@ -775,7 +784,7 @@ export function buildSidewalkKml(
     marks.push(
       [
         "    <Placemark>",
-        `      <name>${xml(address)}</name>`,
+        `      <name>${xml(pinTitle(address, newest, o.tz))}</name>`,
         `      <description><![CDATA[${description}]]></description>`,
         `      <styleUrl>#${askedAny ? "asked" : "done"}</styleUrl>`,
         "      <ExtendedData>",
