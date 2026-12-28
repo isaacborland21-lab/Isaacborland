@@ -14,6 +14,32 @@ export const SIDEWALK_STATUSES = ["on_site", "done"] as const;
 export type SidewalkStatus = (typeof SIDEWALK_STATUSES)[number];
 export const SIDEWALK_STATUS_LABEL: Record<SidewalkStatus, string> = { on_site: "On site", done: "Done" };
 
+// ---------- Job status (what the crew did at the property) ----------
+//
+// Separate from status above (on site / done, which drives the clock). Set any time after the before photo, so
+// on site or done. Optional: blank until someone picks one, and never required to tap Done.
+export const JOB_STATUSES = ["cleared", "salted", "cleared_salted", "partial", "return", "no_access"] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
+  cleared: "Cleared",
+  salted: "Salted",
+  cleared_salted: "Cleared + salted",
+  partial: "Partly cleared",
+  return: "Needs a return trip",
+  no_access: "Couldn't access",
+};
+export function isJobStatus(v: unknown): v is JobStatus {
+  return typeof v === "string" && (JOB_STATUSES as readonly string[]).includes(v);
+}
+/** "cleared_salted" -> JobStatus. Blank -> null (no status). */
+export function parseJobStatus(v: string | null | undefined): Ok<{ value: JobStatus | null }> | Fail {
+  const s = (v ?? "").trim();
+  if (s === "") return { ok: true, value: null };
+  if (!isJobStatus(s)) return { ok: false, error: "Pick a job status from the list." };
+  return { ok: true, value: s };
+}
+export const jobStatusText = (v: JobStatus | null | undefined) => (v ? JOB_STATUS_LABEL[v] : "");
+
 /** A typo guard (a city block of sidewalk is a few thousand sq ft), not a business limit. */
 export const MAX_SQFT = 1_000_000;
 /** A property visit longer than this is almost certainly a wrong time typed in. */
@@ -40,6 +66,8 @@ export type Sidewalk = {
   /** Asked to leave by the owner before the work was finished. Null until answered. */
   asked_to_leave: boolean | null;
   notes: string | null;
+  /** What the crew did there (cleared, salted...). Null until someone picks one. */
+  job_status: JobStatus | null;
   /** The measured pieces of sidewalk (length x width, feet). Null for rows typed as one total before measurements existed. */
   sections: Section[] | null;
   /** Photo file names in the private bucket (see /api/sidewalks/photo/[name]). */
@@ -320,6 +348,7 @@ export type NewSidewalk = {
   sections: Section[] | null;
   asked_to_leave: boolean | null;
   notes: string | null;
+  job_status: JobStatus | null;
 };
 
 /**
@@ -332,11 +361,14 @@ export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string)
   if (!address) return { ok: false, error: "Enter the property address (or tap Use GPS)." };
   const pin = pinOf(fields);
   const notes = clean(fields.notes, NOTES_MAX);
+  const js = parseJobStatus(fields.job_status);
+  if (!js.ok) return js;
+  const job_status = js.value;
 
   if (fields.mode !== "done") {
     return {
       ok: true,
-      row: { status: "on_site", address, ...pin, work_date: localDate(iso(nowMs), tz), arrived_at: iso(nowMs), left_at: null, sqft: null, sections: null, asked_to_leave: null, notes },
+      row: { status: "on_site", address, ...pin, work_date: localDate(iso(nowMs), tz), arrived_at: iso(nowMs), left_at: null, sqft: null, sections: null, asked_to_leave: null, notes, job_status },
     };
   }
 
@@ -367,6 +399,7 @@ export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string)
       sections: area.sections,
       asked_to_leave: yn.value,
       notes,
+      job_status,
     },
   };
 }
@@ -426,7 +459,7 @@ function pausedVisitTimes(
  * act "pause": leaving but coming back. Stops the clock; anything already typed can be sent along so it isn't lost.
  * act "resume": back at the property. The time away is never counted as time on site.
  * act "reopen": back to On site (a mis-tap on Done). Keeps everything typed; clears the time left.
- * Otherwise: an edit. Any of address, work_date, arrived, left (clock times), sqft, asked_to_leave, notes.
+ * Otherwise: an edit. Any of address, work_date, arrived, left (clock times), sqft, asked_to_leave, notes, job_status.
  * A finished visit must still have its square feet, yes/no and both times after the edit.
  */
 export function computeSidewalkUpdate(row: CurrentSidewalk, fields: Fields, nowMs: number, tz: string): Ok<{ patch: SidewalkPatch }> | Fail {
@@ -450,6 +483,11 @@ export function computeSidewalkUpdate(row: CurrentSidewalk, fields: Fields, nowM
     const yn = parseYesNo(fields.asked_to_leave);
     if (!yn.ok) return yn;
     patch.asked_to_leave = yn.value;
+  }
+  if (has("job_status")) {
+    const js = parseJobStatus(fields.job_status);
+    if (!js.ok) return js;
+    patch.job_status = js.value;
   }
 
   let status: SidewalkStatus = row.status;
@@ -668,6 +706,7 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
     "Done By",
     "Measurements (L x W ft)",
     "Minutes Away (paused)",
+    "Job Status",
   ];
   const lines = [head.map(csvCell).join(",")];
   const done = sortForReport(rows.filter((r) => r.status === "done"));
@@ -685,13 +724,14 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
         csvSafe(r.done_by_name || r.created_by_name),
         sectionsText(r.sections),
         minutesAway(r) || "",
+        jobStatusText(r.job_status),
       ]
         .map(csvCell)
         .join(","),
     );
   }
   const t = totals(done);
-  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} ${t.properties === 1 ? "property" : "properties"}`, "", "", done.reduce((n, r) => n + minutesAway(r), 0) || ""].map(csvCell).join(","));
+  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} ${t.properties === 1 ? "property" : "properties"}`, "", "", done.reduce((n, r) => n + minutesAway(r), 0) || "", ""].map(csvCell).join(","));
   return lines.join("\r\n") + "\r\n";
 }
 
@@ -761,6 +801,7 @@ export function buildSidewalkKml(
         `${fmtDay(r.work_date)}, ${r.work_date.slice(0, 4)} \u00b7 ${clock12(r.arrived_at, o.tz)}\u2013${leftDay !== r.work_date ? `${fmtDay(leftDay)}, ` : ""}${clock12(r.left_at, o.tz)}${min !== null ? ` (${min} min${away ? `, plus ${away} min away` : ""})` : ""}`,
         `${r.sqft === null ? "?" : r.sqft.toLocaleString("en-US")} sq ft${r.sections && r.sections.length ? ` (${sectionsText(r.sections)} ft)` : ""}`,
         `Asked to leave: ${asked}`,
+        r.job_status ? `Status: ${jobStatusText(r.job_status)}` : "",
         r.done_by_name || r.created_by_name ? `Done by ${r.done_by_name || r.created_by_name}` : "",
         r.notes ? `Notes: ${r.notes}` : "",
       ]
@@ -774,6 +815,7 @@ export function buildSidewalkKml(
       ["Date", list((r) => r.work_date)],
       ["Square feet", list((r) => (r.sqft === null ? "" : String(r.sqft)))],
       ["Measurements", list((r) => sectionsText(r.sections))],
+      ["Status", list((r) => jobStatusText(r.job_status))],
       ["Asked to leave", askedAny ? "Yes" : visits.some((r) => r.asked_to_leave === false) ? "No" : ""],
       ["Done by", Array.from(new Set(visits.map((r) => r.done_by_name || r.created_by_name || "").filter(Boolean))).join(", ")],
     ];

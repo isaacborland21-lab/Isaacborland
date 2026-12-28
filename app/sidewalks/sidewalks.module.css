@@ -122,3 +122,5 @@
 .todoTop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .todoTop a { color: var(--accent); font-weight: 600; font-size: 14px; padding: 4px 0 4px 8px; }
 .todoFoot { display: flex; justify-content: flex-end; gap: 12px; }
+/* Job status badge (cleared, salted...): neutral, so it doesn't read as on site / done */
+.jobBadge { background: var(--surface); color: var(--text); border: 1px solid var(--surface-border); }

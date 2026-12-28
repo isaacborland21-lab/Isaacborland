@@ -12,6 +12,9 @@ import { TodoView, useTodos } from "./TodoList";
 import { fmtDur, localDate } from "@/lib/graffiti";
 import { isOpen } from "@/lib/sidewalkTodos";
 import {
+  JOB_STATUSES,
+  JOB_STATUS_LABEL,
+  JobStatus,
   MAX_SECTIONS,
   Period,
   SIDEWALK_STATUS_LABEL,
@@ -23,6 +26,7 @@ import {
   clockOf,
   fmtDay,
   inPeriod,
+  jobStatusText,
   minutesAway,
   minutesOnSite,
   parseSections,
@@ -79,6 +83,37 @@ function YesNo({ id, value, onChange, invalid }: { id: string; value: "" | "yes"
           <label key={v} className={styles.opt}>
             <input type="radio" name={id} value={v} checked={value === v} onChange={() => onChange(v)} />
             <span>{v === "yes" ? "Yes" : "No"}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Job status: what the crew did there (cleared, salted...) ---------- */
+
+/** One tap picks a status; tapping the one already picked clears it. Optional, never needed for Done. */
+function JobStatusPick({ id, value, onChange, disabled }: { id: string; value: JobStatus | null; onChange: (v: JobStatus | null) => void; disabled?: boolean }) {
+  return (
+    <div className={styles.pick} data-testid="job-status">
+      <span className={styles.lbl} id={`${id}-lbl`}>
+        Job status
+      </span>
+      <div className={styles.opts} role="radiogroup" aria-labelledby={`${id}-lbl`}>
+        {JOB_STATUSES.map((v) => (
+          <label key={v} className={styles.opt}>
+            <input
+              type="radio"
+              name={id}
+              value={v}
+              checked={value === v}
+              disabled={disabled}
+              onChange={() => onChange(v)}
+              onClick={() => {
+                if (value === v) onChange(null);
+              }}
+            />
+            <span>{JOB_STATUS_LABEL[v]}</span>
           </label>
         ))}
       </div>
@@ -432,6 +467,23 @@ function OnSiteCard({
     toast(`Fill in ${lacking.join(" and ")} first.`);
   }
 
+  /** Saved right away, so it sticks even if the job is paused or the phone loses the page. */
+  async function setJobStatus(v: JobStatus | null) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.set("job_status", v ?? "");
+      const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, { method: "PATCH", body: fd });
+      onSaved(saved);
+      toast(v ? `Status: ${JOB_STATUS_LABEL[v]}` : "Status cleared");
+    } catch (e) {
+      toast(`Not saved: ${errMsg(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function finish(photo: File, at: number) {
     if (busy) return;
     if (lacking.length) return blocked();
@@ -490,7 +542,9 @@ function OnSiteCard({
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className={styles.small}>Paused since {fmtWhen(paused, tz)}</div>
             <h3>{row.address}</h3>
-            <div className={styles.small}>{workedText(row)} worked so far</div>
+            <div className={styles.small}>
+              {workedText(row)} worked so far{row.job_status ? ` · ${jobStatusText(row.job_status)}` : ""}
+            </div>
           </div>
         </div>
         <button type="button" className={`${styles.btn} ${styles.block}`} disabled={busy} onClick={() => void setClock("resume")} data-testid="resume">
@@ -517,6 +571,7 @@ function OnSiteCard({
         </div>
         {row.arrived_at && <Elapsed start={clockStart(row)} className={styles.timer} />}
       </div>
+      <JobStatusPick id={`sw-js-${row.id}`} value={row.job_status} disabled={busy} onChange={(v) => void setJobStatus(v)} />
       <p className={extra.askNote}>{ASKED_RULE}</p>
       <SectionsInput idp={`sw-${row.id}`} rows={secs} setRows={setSecs} invalid={showErr && !turnedAway} />
       <YesNo id={`sw-ask-${row.id}`} value={asked} onChange={setAsked} invalid={showErr && !asked} />
@@ -574,6 +629,7 @@ function ArriveForm({
   const [secs, setSecs] = useState<SecRow[]>(blankSecs);
   const [asked, setAsked] = useState<"" | "yes" | "no">("");
   const [notes, setNotes] = useState("");
+  const [jobStatus, setJobStatus] = useState<JobStatus | null>(null);
   const [beforeFile, setBeforeFile] = useState<File | null>(null);
   const [afterFile, setAfterFile] = useState<File | null>(null);
   const [manual, setManual] = useState(false);
@@ -623,6 +679,7 @@ function ArriveForm({
     setSecs(blankSecs());
     setAsked("");
     setNotes("");
+    setJobStatus(null);
     setBeforeFile(null);
     setAfterFile(null);
   }
@@ -674,6 +731,7 @@ function ArriveForm({
         fd.set("left", left);
         fd.set("sections", secsJson(secs));
         fd.set("asked_to_leave", asked);
+        fd.set("job_status", jobStatus ?? "");
         fd.set("photo", await shrinkPhoto(beforeFile), "before.jpg");
         fd.set("after", await shrinkPhoto(afterFile), "after.jpg");
       }
@@ -759,6 +817,7 @@ function ArriveForm({
         <SectionsInput idp="sw" rows={secs} setRows={setSecs} invalid={showErr && !turnedAway} />
         <YesNo id="sw-ask" value={asked} onChange={setAsked} invalid={showErr && !asked} />
         <p className={extra.askNote}>{ASKED_RULE}</p>
+        <JobStatusPick id="sw-js" value={jobStatus} onChange={setJobStatus} />
         <NotesInput id="sw-notes" value={notes} onChange={setNotes} />
         <PickPhoto label="Before photo" file={beforeFile} onFile={setBeforeFile} invalid={showErr} testid="manual-before" />
         <PickPhoto label="After photo" file={afterFile} onFile={setAfterFile} invalid={showErr} testid="manual-after" />
@@ -790,7 +849,7 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
       .filter(
         (r) =>
           (!p || inPeriod(r.work_date, p)) &&
-          (!s || `${r.address} ${r.notes ?? ""} ${r.created_by_name ?? ""} ${r.done_by_name ?? ""}`.toLowerCase().includes(s)),
+          (!s || `${r.address} ${r.notes ?? ""} ${r.created_by_name ?? ""} ${r.done_by_name ?? ""} ${jobStatusText(r.job_status)}`.toLowerCase().includes(s)),
       )
       // newest first, also for a property just typed in with an earlier date (it used to land on top)
       .sort((a, b) => b.work_date.localeCompare(a.work_date) || (b.arrived_at ?? "").localeCompare(a.arrived_at ?? "") || b.id - a.id);
@@ -804,7 +863,7 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
           <option value="last">Last half-month</option>
           <option value="all">Everything</option>
         </select>
-        <input type="text" aria-label="Search" placeholder="Search address / notes / crew" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="text" aria-label="Search" placeholder="Search address / notes / crew / status" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {!loaded ? (
         <div className={styles.empty}>Loading…</div>
@@ -828,6 +887,11 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
                 {r.asked_to_leave && (
                   <span className={`${styles.badge} ${styles.bReported}`} style={{ marginLeft: 6 }}>
                     Asked to leave
+                  </span>
+                )}
+                {r.job_status && (
+                  <span className={`${styles.badge} ${extra.jobBadge}`} style={{ marginLeft: 6 }} data-testid="job-status-badge">
+                    {jobStatusText(r.job_status)}
                   </span>
                 )}
                 <div className={styles.cardTitle}>{r.address}</div>
@@ -877,6 +941,7 @@ function EditSheet({
   const [secs, setSecs] = useState<SecRow[]>(() => secsFrom(row.sections));
   const [asked, setAsked] = useState<"" | "yes" | "no">(row.asked_to_leave === null ? "" : row.asked_to_leave ? "yes" : "no");
   const [notes, setNotes] = useState(row.notes ?? "");
+  const [jobStatus, setJobStatus] = useState<JobStatus | null>(row.job_status);
   const [busy, setBusy] = useState(false);
   const [viewer, setViewer] = useState<number | null>(null);
   const legacy = row.sections === null ? row.sqft : null;
@@ -912,6 +977,7 @@ function EditSheet({
 
   function save() {
     const body: Record<string, string> = { address, notes, asked_to_leave: asked, ...area() };
+    if (jobStatus !== row.job_status) body.job_status = jobStatus ?? "";
     // Only send the date and times when they changed. Sending them unchanged rebuilt both times from the
     // minute shown, which dropped the seconds and could shift "minutes on site" by one on a notes-only edit.
     if (day !== row.work_date) body.work_date = day;
@@ -945,6 +1011,11 @@ function EditSheet({
     >
       <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Property details">
         <span className={`${styles.badge} ${done ? styles.bRemoved : styles.bInProgress}`}>{statusLabel(row)}</span>
+        {row.job_status && (
+          <span className={`${styles.badge} ${extra.jobBadge}`} style={{ marginLeft: 6 }}>
+            {jobStatusText(row.job_status)}
+          </span>
+        )}
         <h2>{row.address}</h2>
         <div className={styles.small}>
           {[row.created_by_name ? `Logged by ${row.created_by_name}` : "", done && row.done_by_name ? `Done by ${row.done_by_name}` : ""].filter(Boolean).join(" · ")}
@@ -1022,6 +1093,7 @@ function EditSheet({
 
         <SectionsInput idp="se" rows={secs} setRows={setSecs} legacySqft={legacy} />
         <YesNo id="se-ask" value={asked} onChange={setAsked} />
+        {row.before_photo && <JobStatusPick id="se-js" value={jobStatus} onChange={setJobStatus} />}
         <NotesInput id="se-notes" value={notes} onChange={setNotes} />
 
         <div className={styles.row} style={{ marginTop: 16 }}>
@@ -1049,7 +1121,7 @@ function EditSheet({
             disabled={busy}
             text="Take after photo – Mark done"
             sub="Saves the time you left"
-            onPhoto={(f, at) => void send({ act: "finish", address, asked_to_leave: asked, notes, ...area() }, "Done", true, { file: f, kind: "after", at })}
+            onPhoto={(f, at) => void send({ act: "finish", address, asked_to_leave: asked, notes, job_status: jobStatus ?? "", ...area() }, "Done", true, { file: f, kind: "after", at })}
           />
         )}
 
@@ -1170,6 +1242,7 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
                 <th>Left</th>
                 <th className={extra.num}>Sq ft</th>
                 <th>Asked to leave</th>
+                <th>Status</th>
                 <th>Notes</th>
                 <th>Done by</th>
               </tr>
@@ -1190,6 +1263,7 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
                     {r.sections && r.sections.length > 0 && <div className={extra.secSmall}>{sectionsText(r.sections)}</div>}
                   </td>
                   <td className={r.asked_to_leave ? extra.yes : undefined}>{r.asked_to_leave === null ? "" : r.asked_to_leave ? "Yes" : "No"}</td>
+                  <td>{jobStatusText(r.job_status)}</td>
                   <td>{r.notes ?? ""}</td>
                   <td>{r.done_by_name || r.created_by_name || ""}</td>
                 </tr>
@@ -1200,7 +1274,7 @@ function ReportView({ tz, toast }: { tz: string; toast: Toast }) {
                 <td colSpan={4}>Total · {t.properties} properties</td>
                 <td className={extra.num}>{t.sqft.toLocaleString("en-US")}</td>
                 <td>{t.askedToLeave} yes</td>
-                <td colSpan={2} />
+                <td colSpan={3} />
               </tr>
             </tfoot>
           </table>

@@ -34,6 +34,13 @@ alter table public.sidewalk_jobs add column if not exists after_photo text;
 -- 2026-12-28: pausing a job. A list of times away: [{out, back}], back is null while still away.
 alter table public.sidewalk_jobs add column if not exists breaks jsonb;
 
+-- 2026-12-28: job status, what the crew did at the property (set after the before photo). Optional; blank = not set.
+alter table public.sidewalk_jobs add column if not exists job_status text;
+do $$ begin
+  alter table public.sidewalk_jobs add constraint sidewalk_jobs_job_status_check
+    check (job_status is null or job_status in ('cleared', 'salted', 'cleared_salted', 'partial', 'return', 'no_access'));
+exception when duplicate_object then null; end $$;
+
 -- 2026-12-28: the to-do list. Addresses the owner pastes in; the crew report each one clear or not clear, and a before
 -- photo turns a not-clear one into a sidewalk_jobs row (job_id). Kept apart so it never counts for billing.
 create table if not exists public.sidewalk_todos (
