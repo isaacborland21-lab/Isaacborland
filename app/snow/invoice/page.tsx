@@ -164,6 +164,9 @@ export default function SnowInvoicePage() {
     );
   }
 
+  // a linked spot bills at its main spot's price, so that is the price its row shows
+  const mainOf = (s: Spot) => (s.bill_with_id === null ? undefined : (spots ?? []).find((x) => x.id === s.bill_with_id));
+  const coveredBy = (s: Spot) => (spots ?? []).filter((x) => x.bill_with_id === s.id).map((x) => x.name);
   const noClientSpots = (spots ?? []).filter((s) => s.client_id === null).length;
   const csvFor = (v: View) =>
     !v ? "#" : v.kind === "sent" ? `${API}?month=${data.month}&format=csv&invoice=${v.id}` : `${API}?month=${data.month}&format=csv&client=${v.kind === "none" ? NO_CLIENT : v.id}`;
@@ -431,7 +434,8 @@ export default function SnowInvoicePage() {
                         <td>
                           {s.name}
                           <span className={styles.sub}>{[s.address, s.routes.join(", ")].filter(Boolean).join(" \u00b7 ")}</span>
-                          {s.bill_with_id !== null && <span className={styles.sub}>Bills with {(spots ?? []).find((x) => x.id === s.bill_with_id)?.name}</span>}
+                          {mainOf(s) && <LinkedTag>Linked to {mainOf(s)!.name}: one charge a day at its price. Change the price on that row.</LinkedTag>}
+                          {coveredBy(s).length > 0 && <LinkedTag>Linked with {coveredBy(s).join(", ")}: one charge a day at this price.</LinkedTag>}
                         </td>
                         <td>
                           <select
@@ -446,14 +450,14 @@ export default function SnowInvoicePage() {
                         </td>
                         <td className={styles.n}>
                           <PriceBox
-                            cents={s.price_cents}
+                            cents={(mainOf(s) ?? s).price_cents}
                             disabled={busy || s.bill_with_id !== null}
                             onSave={(v) => void act({ action: "spot_price", place_id: s.id, price: v })}
                           />
                         </td>
                         <td className={styles.n}>
                           <PriceBox
-                            cents={s.price_deep_cents}
+                            cents={(mainOf(s) ?? s).price_deep_cents}
                             disabled={busy || s.bill_with_id !== null}
                             label={`4" plus price for ${s.name}`}
                             onSave={(v) => void act({ action: "spot_price", place_id: s.id, price: v, deep: true })}
@@ -541,6 +545,16 @@ export default function SnowInvoicePage() {
         />
       )}
     </main>
+  );
+}
+
+/** The blue "linked" note under a spot's name. */
+function LinkedTag({ children }: { children: React.ReactNode }) {
+  return (
+    <span data-testid="snow-linked-tag" style={{ display: "block", width: "fit-content", marginTop: 4, padding: "2px 8px", borderRadius: 6, background: "#e8f0fe", color: "#1a4fa3", fontSize: 12 }}>
+      {"\u{1F517} "}
+      {children}
+    </span>
   );
 }
 
