@@ -7,8 +7,8 @@
 //      for several clients), else
 //   3. nobody yet ("No client yet" on the page).
 // The amount works the same way: a fixed amount typed on the line, else the spot's per-push price, else the
-// client's rate (per push, or per hour with a minimum and rounding). A 4"+ push (the line is marked 4"+, or the
-// storm type at the finish was 4"+) uses the 4"+ price of the spot or client instead, when one is set. Once a line is on a sent invoice, its
+// client's rate (per push, or per hour with a minimum and rounding). Every push starts as under 4"; one
+// marked 4"+ on the invoice (by itself or with its whole day) uses the 4"+ price of the spot or client instead, when one is set. Once a line is on a sent invoice, its
 // client and amount are frozen and it can't be changed until that invoice is undone.
 
 export const BILL_MODES = ["per_push", "hourly"] as const;
@@ -51,7 +51,7 @@ export type BillingLineRow = {
   description: string | null;
   client_id: number | null;
   amount_cents: number | null;
-  /** 4"+ push: true / false set by hand; null = from the storm type at the finish */
+  /** 4"+ push: only true when marked by hand; null or false = under 4" */
   deep: boolean | null;
   excluded: boolean;
   invoice_id: number | null;
@@ -66,8 +66,11 @@ export type Assignments = {
   placeDeepPrice: Map<number, number | null>;
 };
 
-/** Was this push a 4"+ storm? Set by hand on the line, else from the storm type when it was finished. */
-export const isDeep = (l: { deep: boolean | null; snow_type: string | null }) => (l.deep !== null ? l.deep : l.snow_type === "deep");
+/**
+ * Was this push a 4"+ storm? Only when marked by hand. The board's storm type (snow_type) is ignored on purpose:
+ * its picker is hidden, so it can sit on 4"+ for weeks and would overbill every push.
+ */
+export const isDeep = (l: { deep: boolean | null }) => l.deep === true;
 
 /** A line with its client and amount worked out. */
 export type PricedLine = BillingLineRow & {
