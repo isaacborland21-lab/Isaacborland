@@ -19,7 +19,7 @@ type Data = {
   openMonths: string[];
   today: string;
 };
-type Spot = { id: number; name: string; address: string | null; client_id: number | null; price_cents: number | null; price_deep_cents: number | null; bill_with_id: number | null; routes: string[] };
+type Spot = { id: number; name: string; address: string | null; client_id: number | null; price_cents: number | null; price_deep_cents: number | null; bill_with_id: number | null; bill_once_daily: boolean; routes: string[] };
 /** what the invoice sheet is showing: a client's open lines, "no client yet", or a sent invoice */
 type View = { kind: "client"; id: number } | { kind: "none" } | { kind: "sent"; id: number } | null;
 
@@ -432,6 +432,17 @@ export default function SnowInvoicePage() {
                           {s.name}
                           <span className={styles.sub}>{[s.address, s.routes.join(", ")].filter(Boolean).join(" \u00b7 ")}</span>
                           {s.bill_with_id !== null && <span className={styles.sub}>Bills with {(spots ?? []).find((x) => x.id === s.bill_with_id)?.name}</span>}
+                          {s.bill_with_id === null && !(spots ?? []).some((x) => x.bill_with_id === s.id) && (
+                            <label className={styles.sub} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                              <input
+                                type="checkbox"
+                                checked={s.bill_once_daily}
+                                disabled={busy}
+                                onChange={(e) => void act({ action: "spot_once", place_id: s.id, once: e.target.checked }, e.target.checked ? `${s.name} now bills once a day, whichever crew finishes.` : `${s.name} bills every push again.`)}
+                              />
+                              Bill once a day
+                            </label>
+                          )}
                         </td>
                         <td>
                           <select
@@ -678,7 +689,7 @@ function InvoiceSheet(p: {
                   <span className={styles.sub}>
                     {[l.address, l.route_name, l.source === "manual" ? l.description : null].filter(Boolean).join(" · ")}
                   </span>
-                  {l.covered_by && <span className={styles.sub}>Linked: already billed that day as {l.covered_by}</span>}
+                  {l.covered_by && <span className={styles.sub}>Already billed that day as {l.covered_by}</span>}
                   {l.is_deep && !l.covered_by && <span className={styles.sub}>4&quot;+ storm</span>}
                   {l.warn && <span className={`${styles.min} ${styles.noprint}`}>{l.warn}</span>}
                 </td>

@@ -33,7 +33,7 @@ export async function requireSnowInvoice(): Promise<{ userId: string; name: stri
 
 /** A friendlier message when snow_invoicing.sql hasn't been run yet. */
 export function invoiceDbError(message: string): NextResponse {
-  if (/snow_(clients|billing_lines|invoices)|client_id|price_cents|price_deep_cents|rate_deep_cents|bill_with_id|\bdeep\b/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
+  if (/snow_(clients|billing_lines|invoices)|client_id|price_cents|price_deep_cents|rate_deep_cents|bill_with_id|bill_once_daily|\bdeep\b/.test(message) && /(does not exist|schema cache|not find)/i.test(message)) {
     return fail("Snow invoicing isn't set up in the database yet. Run supabase/snow_invoicing.sql in the Supabase SQL editor.", 500);
   }
   return fail(message, 500);
@@ -105,7 +105,7 @@ export async function loadClients(db: Db): Promise<SnowClient[]> {
 
 /** Each spot's client, per-push prices, and which spots bill together. */
 export async function loadAssignments(db: Db): Promise<Assignments> {
-  const res = await db.from("snow_dispatch_places").select("id, name, address, client_id, price_cents, price_deep_cents, bill_with_id");
+  const res = await db.from("snow_dispatch_places").select("id, name, address, client_id, price_cents, price_deep_cents, bill_with_id, bill_once_daily");
   if (res.error) throw new Error(res.error.message);
   const placeClient = new Map<number, number | null>();
   const placePrice = new Map<number, number | null>();
@@ -125,6 +125,12 @@ export async function loadAssignments(db: Db): Promise<Assignments> {
     const g = { id: Number(main.id), name: String(main.name ?? ""), address: (main.address as string | null) ?? null };
     placeGroup.set(g.id, g);
     placeGroup.set(Number(r.id), g);
+  }
+  // a "bill once a day" spot is a group of one: two crews finishing it the same day is still one charge
+  for (const r of rows) {
+    const id = Number(r.id);
+    if (r.bill_once_daily !== true || placeGroup.has(id)) continue;
+    placeGroup.set(id, { id, name: String(r.name ?? ""), address: (r.address as string | null) ?? null });
   }
   return { placeClient, placePrice, placeDeepPrice, placeGroup };
 }

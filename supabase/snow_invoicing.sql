@@ -79,6 +79,9 @@ alter table public.snow_billing_lines add column if not exists deep boolean;
 -- price. Null = bills on its own. Safe to re-run.
 alter table public.snow_dispatch_places add column if not exists bill_with_id bigint references public.snow_dispatch_places (id) on delete set null check (bill_with_id is null or bill_with_id <> id);
 
+-- Bill this spot once per day however many crews finish it (added later). False = bill every push. Safe to re-run.
+alter table public.snow_dispatch_places add column if not exists bill_once_daily boolean not null default false;
+
 -- Only the server (service role) touches these; nobody gets direct access from the browser.
 alter table public.snow_clients        enable row level security;
 alter table public.snow_invoices       enable row level security;
