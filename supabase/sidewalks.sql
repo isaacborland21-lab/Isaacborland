@@ -25,3 +25,8 @@ create index if not exists sidewalk_jobs_date_idx on public.sidewalk_jobs (work_
 
 -- Only the server (service role) touches this table; nobody gets direct access from the browser.
 alter table public.sidewalk_jobs enable row level security;
+
+-- 2026-12-28: measurements (length x width sections, feet) and before / after photos.
+alter table public.sidewalk_jobs add column if not exists sections jsonb;
+alter table public.sidewalk_jobs add column if not exists before_photo text;
+alter table public.sidewalk_jobs add column if not exists after_photo text;

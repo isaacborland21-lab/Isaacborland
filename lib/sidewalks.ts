@@ -34,6 +34,11 @@ export type Sidewalk = {
   /** Asked to leave by the owner before the work was finished. Null until answered. */
   asked_to_leave: boolean | null;
   notes: string | null;
+  /** The measured pieces of sidewalk (length x width, feet). Null for rows typed as one total before measurements existed. */
+  sections: Section[] | null;
+  /** Photo file names in the private bucket (see /api/sidewalks/photo/[name]). */
+  before_photo: string | null;
+  after_photo: string | null;
   created_at: string;
   created_by_name: string | null;
   done_by_name: string | null;
@@ -57,6 +62,82 @@ export function canReportSidewalks(meta: Meta): boolean {
 
 export function isSidewalkStatus(v: unknown): v is SidewalkStatus {
   return typeof v === "string" && (SIDEWALK_STATUSES as readonly string[]).includes(v);
+}
+
+// ---------- Measurements: length x width sections ----------
+
+/** One measured piece of sidewalk, in feet. A corner lot is usually two: the front walk and the side walk. */
+export type Section = { l: number; w: number };
+export const MAX_SECTIONS = 20;
+/** Feet. A typo guard: no single run of sidewalk is longer than this. */
+export const MAX_SIDE_FT = 5000;
+
+const sideNum = (v: unknown): number | null | "bad" => {
+  const s = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim().replace(/\s*(ft|feet|')\s*$/i, "") : "";
+  if (s === "") return null;
+  if (!/^\d+(\.\d+)?$|^\.\d+$/.test(s)) return "bad";
+  const n = Number(s);
+  if (!(n > 0) || n > MAX_SIDE_FT) return "bad";
+  return Math.round(n * 100) / 100;
+};
+
+/** Square feet of a set of sections, rounded to a whole number. */
+export const sectionsArea = (secs: Section[]) => Math.round(secs.reduce((n, x) => n + x.l * x.w, 0));
+
+/**
+ * The measurement boxes, sent as JSON: [{"l":"42","w":"5"},{"l":"30","w":"4.5"}]. Rows with both boxes blank are
+ * ignored; a row with only one filled in is an error. No rows at all -> sections [] (the caller decides if that's ok).
+ */
+export function parseSections(raw: string | undefined): Ok<{ sections: Section[]; sqft: number }> | Fail {
+  let list: unknown;
+  try {
+    list = JSON.parse((raw ?? "").trim() || "[]");
+  } catch {
+    return { ok: false, error: "The measurements didn't come through. Try again." };
+  }
+  if (!Array.isArray(list)) return { ok: false, error: "The measurements didn't come through. Try again." };
+  const out: Section[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const item = (list[i] ?? {}) as { l?: unknown; w?: unknown };
+    const l = sideNum(item.l);
+    const w = sideNum(item.w);
+    if (l === null && w === null) continue;
+    const n = i + 1;
+    if (l === "bad" || w === "bad") return { ok: false, error: `Section ${n}: length and width must be feet, like 42 or 4.5.` };
+    if (l === null) return { ok: false, error: `Section ${n} needs a length.` };
+    if (w === null) return { ok: false, error: `Section ${n} needs a width.` };
+    out.push({ l, w });
+  }
+  if (out.length > MAX_SECTIONS) return { ok: false, error: `At most ${MAX_SECTIONS} sections.` };
+  const sqft = sectionsArea(out);
+  if (sqft > MAX_SQFT) return { ok: false, error: "That's too many square feet. Check the measurements." };
+  return { ok: true, sections: out, sqft };
+}
+
+const ftText = (n: number) => String(n);
+/** "42 x 5 + 30 x 4.5" */
+export function sectionsText(secs: Section[] | null | undefined): string {
+  if (!secs || secs.length === 0) return "";
+  return secs.map((x) => `${ftText(x.l)} x ${ftText(x.w)}`).join(" + ");
+}
+
+/**
+ * Square feet from the request: the sections when sent (the normal case), else the old single number (kept so an
+ * older copy of the app, or a row typed before measurements, still works).
+ */
+function areaFrom(fields: Fields): Ok<{ sqft: number | null; sections: Section[] | null; sent: boolean }> | Fail {
+  if (Object.prototype.hasOwnProperty.call(fields, "sections")) {
+    const p = parseSections(fields.sections);
+    if (!p.ok) return p;
+    if (p.sections.length > 0) return { ok: true, sqft: p.sqft, sections: p.sections, sent: true };
+    if ((fields.sqft ?? "").trim() === "") return { ok: true, sqft: null, sections: null, sent: true };
+  }
+  if (Object.prototype.hasOwnProperty.call(fields, "sqft")) {
+    const sq = parseSqft(fields.sqft);
+    if (!sq.ok) return sq;
+    return { ok: true, sqft: sq.value, sections: null, sent: true };
+  }
+  return { ok: true, sqft: null, sections: null, sent: false };
 }
 
 // ---------- Small parsers ----------
@@ -175,7 +256,7 @@ const NOTES_MAX = 2000;
 /** What a finished visit must have, as the crew would read it. */
 function missingForDone(v: { sqft: number | null; asked_to_leave: boolean | null }): string[] {
   const out: string[] = [];
-  if (v.sqft === null) out.push("the square feet cleared");
+  if (v.sqft === null) out.push("the sidewalk measurements (length and width)");
   if (v.asked_to_leave === null) out.push("whether the owner asked you to leave");
   return out;
 }
@@ -192,6 +273,7 @@ export type NewSidewalk = {
   arrived_at: string;
   left_at: string | null;
   sqft: number | null;
+  sections: Section[] | null;
   asked_to_leave: boolean | null;
   notes: string | null;
 };
@@ -210,7 +292,7 @@ export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string)
   if (fields.mode !== "done") {
     return {
       ok: true,
-      row: { status: "on_site", address, ...pin, work_date: localDate(iso(nowMs), tz), arrived_at: iso(nowMs), left_at: null, sqft: null, asked_to_leave: null, notes },
+      row: { status: "on_site", address, ...pin, work_date: localDate(iso(nowMs), tz), arrived_at: iso(nowMs), left_at: null, sqft: null, sections: null, asked_to_leave: null, notes },
     };
   }
 
@@ -220,15 +302,26 @@ export function computeSidewalkCreate(fields: Fields, nowMs: number, tz: string)
   const t = visitTimes(day.day, fields.arrived, fields.left, tz);
   if (!t.ok) return t;
   if (t.left_at !== null && Date.parse(t.left_at) > nowMs + 5 * 60_000) return { ok: false, error: "Time left can't be in the future." };
-  const sq = parseSqft(fields.sqft);
-  if (!sq.ok) return sq;
+  const area = areaFrom(fields);
+  if (!area.ok) return area;
   const yn = parseYesNo(fields.asked_to_leave);
   if (!yn.ok) return yn;
-  const missing = missingForDone({ sqft: sq.value, asked_to_leave: yn.value });
+  const missing = missingForDone({ sqft: area.sqft, asked_to_leave: yn.value });
   if (missing.length) return { ok: false, error: needMsg(missing) };
   return {
     ok: true,
-    row: { status: "done", address, ...pin, work_date: day.day, arrived_at: t.arrived_at, left_at: t.left_at, sqft: sq.value, asked_to_leave: yn.value, notes },
+    row: {
+      status: "done",
+      address,
+      ...pin,
+      work_date: day.day,
+      arrived_at: t.arrived_at,
+      left_at: t.left_at,
+      sqft: area.sqft,
+      sections: area.sections,
+      asked_to_leave: yn.value,
+      notes,
+    },
   };
 }
 
@@ -255,10 +348,11 @@ export function computeSidewalkUpdate(row: CurrentSidewalk, fields: Fields, nowM
   }
   if (has("lat") || has("lng")) Object.assign(patch, pinOf(fields));
   if (has("notes")) patch.notes = clean(fields.notes, NOTES_MAX);
-  if (has("sqft")) {
-    const sq = parseSqft(fields.sqft);
-    if (!sq.ok) return sq;
-    patch.sqft = sq.value;
+  if (has("sections") || has("sqft")) {
+    const area = areaFrom(fields);
+    if (!area.ok) return area;
+    patch.sqft = area.sqft;
+    patch.sections = area.sections;
   }
   if (has("asked_to_leave")) {
     const yn = parseYesNo(fields.asked_to_leave);
@@ -460,6 +554,7 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
     "Asked to Leave by Owner",
     "Other Notes",
     "Done By",
+    "Measurements (L x W ft)",
   ];
   const lines = [head.map(csvCell).join(",")];
   const done = sortForReport(rows.filter((r) => r.status === "done"));
@@ -475,12 +570,99 @@ export function buildSidewalkCsv(rows: Sidewalk[], tz: string): string {
         r.asked_to_leave === null ? "" : r.asked_to_leave ? "Yes" : "No",
         csvSafe(r.notes),
         csvSafe(r.done_by_name || r.created_by_name),
+        sectionsText(r.sections),
       ]
         .map(csvCell)
         .join(","),
     );
   }
   const t = totals(done);
-  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} ${t.properties === 1 ? "property" : "properties"}`, ""].map(csvCell).join(","));
+  lines.push(["TOTAL", "", "", "", t.minutes, t.sqft, `${t.askedToLeave} asked to leave`, `${t.properties} ${t.properties === 1 ? "property" : "properties"}`, "", ""].map(csvCell).join(","));
   return lines.join("\r\n") + "\r\n";
+}
+
+// ---------- Google My Maps (KML) ----------
+//
+// Google My Maps has no API, so nothing can drop pins into a map by itself. Instead the Report downloads a .kml
+// file, and in My Maps the layer's "Reimport and merge -> Replace all items" swaps in the new file (the map's shared
+// link stays the same). Each pin carries the details plus the before / after photos: as gx_media_links (what My Maps
+// itself uses for a place's photos) and as plain links in the description, so they're reachable either way.
+
+/** The snow season a day falls in: July 1 to June 30 (one My Maps layer per season covers every half-month). */
+export function seasonOf(day: string): Period & { label: string } {
+  const [y, m] = day.split("-").map(Number);
+  const start = m >= 7 ? y : y - 1;
+  return { from: `${start}-07-01`, to: `${start + 1}-06-30`, label: `${start}–${String(start + 1).slice(2)} season` };
+}
+
+const xml = (s: string | number | null | undefined) =>
+  String(s ?? "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+export type KmlResult = { kml: string; placed: number; noPin: Sidewalk[] };
+
+/**
+ * Finished properties with a map pin, oldest first. `photoUrl` turns a stored photo name into a public link
+ * (the server signs it, see lib/sidewalksServer.ts). Pins where the owner asked the crew to leave are red.
+ */
+export function buildSidewalkKml(rows: Sidewalk[], o: { tz: string; title: string; photoUrl: (name: string) => string }): KmlResult {
+  const done = sortForReport(rows.filter((r) => r.status === "done"));
+  const placed = done.filter((r) => r.lat !== null && r.lng !== null);
+  const noPin = done.filter((r) => r.lat === null || r.lng === null);
+  const marks = placed.map((r) => {
+    const min = minutesOnSite(r);
+    const before = r.before_photo ? o.photoUrl(r.before_photo) : "";
+    const after = r.after_photo ? o.photoUrl(r.after_photo) : "";
+    const asked = r.asked_to_leave === null ? "" : r.asked_to_leave ? "Yes" : "No";
+    const lines = [
+      `${fmtDay(r.work_date)}, ${r.work_date.slice(0, 4)} · ${clock12(r.arrived_at, o.tz)}–${clock12(r.left_at, o.tz)}${min !== null ? ` (${min} min)` : ""}`,
+      `${r.sqft === null ? "?" : r.sqft.toLocaleString("en-US")} sq ft${r.sections && r.sections.length ? ` (${sectionsText(r.sections)} ft)` : ""}`,
+      `Asked to leave: ${asked || "-"}`,
+      r.done_by_name || r.created_by_name ? `Done by ${r.done_by_name || r.created_by_name}` : "",
+      r.notes ? `Notes: ${r.notes}` : "",
+      before ? `Before photo: ${before}` : "",
+      after ? `After photo: ${after}` : "",
+    ].filter(Boolean);
+    const data: [string, string][] = [
+      ["Date", r.work_date],
+      ["Square feet", r.sqft === null ? "" : String(r.sqft)],
+      ["Measurements", sectionsText(r.sections)],
+      ["Asked to leave", asked],
+      ["Done by", r.done_by_name || r.created_by_name || ""],
+      ["Before photo", before],
+      ["After photo", after],
+    ];
+    const media = [before, after].filter(Boolean).join(" ");
+    return [
+      "    <Placemark>",
+      `      <name>${xml(r.address)}</name>`,
+      `      <description>${xml(lines.join("\n"))}</description>`,
+      `      <styleUrl>#${r.asked_to_leave ? "asked" : "done"}</styleUrl>`,
+      "      <ExtendedData>",
+      ...data.map(([k, v]) => `        <Data name="${xml(k)}"><value>${xml(v)}</value></Data>`),
+      ...(media ? [`        <Data name="gx_media_links"><value>${xml(media)}</value></Data>`] : []),
+      "      </ExtendedData>",
+      `      <Point><coordinates>${r.lng},${r.lat},0</coordinates></Point>`,
+      "    </Placemark>",
+    ].join("\n");
+  });
+  const style = (id: string, color: string) =>
+    `    <Style id="${id}"><IconStyle><color>${color}</color><scale>1.1</scale><Icon><href>https://www.gstatic.com/mapspro/images/stock/503-wht-blank_maps.png</href></Icon></IconStyle></Style>`;
+  const kml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<kml xmlns="http://www.opengis.net/kml/2.2">',
+    "  <Document>",
+    `    <name>${xml(o.title)}</name>`,
+    style("done", "ff1e88e5"), // KML colors are aabbggrr: this is orange
+    style("asked", "ff3c3ce5"), // red
+    ...marks,
+    "  </Document>",
+    "</kml>",
+    "",
+  ].join("\n");
+  return { kml, placed: placed.length, noPin };
 }
