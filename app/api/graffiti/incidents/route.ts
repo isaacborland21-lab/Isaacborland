@@ -68,6 +68,16 @@ export async function POST(request: Request) {
   if (isResponse(input)) return input;
 
   const db = getSupabaseAdmin();
+  // Saved on a phone with no signal and sent later: if this exact save already arrived (the answer was lost
+  // on the way back), hand back the job it made instead of making a second one.
+  const clientKey = /^[A-Za-z0-9-]{8,64}$/.test(input.fields.client_key ?? "") ? input.fields.client_key : null;
+  const already = async () => {
+    if (!clientKey) return null;
+    const { data } = await db.from("graffiti_incidents").select(INCIDENT_COLS).eq("client_key", clientKey).eq("created_by", who.userId).maybeSingle();
+    return data ? NextResponse.json({ incident: toIncident(data as unknown as Record<string, unknown>, who.userId) }) : null;
+  };
+  const dup = await already();
+  if (dup) return dup;
   const made = computeCreate(input.fields, Date.now(), (await loadSettings(db)).tz);
   if (!made.ok) return fail(made.error, 400);
   // a job logged as already finished has no timer to prove it, so both photos are required
@@ -112,11 +122,17 @@ export async function POST(request: Request) {
       // logged as already finished: the person logging it did it
       ...(made.row.status === "removed" ? { removed_by_name: who.name } : {}),
       created_by: who.userId,
+      ...(clientKey ? { client_key: clientKey } : {}),
     })
     .select(INCIDENT_COLS)
     .single();
   if (error || !data) {
     await removePhotos(db, [photoName, afterName]);
+    // two copies of the same offline save arrived at once: the other one won, return it
+    if (error?.code === "23505" && clientKey) {
+      const won = await already();
+      if (won) return won;
+    }
     return fail(error?.message ?? "Could not save the incident.", 500);
   }
   return NextResponse.json({ incident: toIncident(data as unknown as Record<string, unknown>, who.userId) }, { status: 201 });
