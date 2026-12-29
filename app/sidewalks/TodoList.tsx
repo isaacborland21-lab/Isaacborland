@@ -223,7 +223,11 @@ function TodoCard({ todo, list, rows, tz, toast, onStarted }: { todo: SidewalkTo
   };
 
   return (
-    <div className={extra.todo} data-testid="todo-card">
+    <div
+      className={`${extra.todo} ${todo.status === "clear" ? extra.todoClear : todo.status === "not_clear" || todo.status === "started" ? extra.todoNotClear : ""}`}
+      data-testid="todo-card"
+      data-status={todo.status}
+    >
       <div className={extra.todoTop}>
         <div className={styles.cardTitle}>{todo.address}</div>
         <a href={mapUrl(todo.address)} target="_blank" rel="noreferrer">
@@ -232,7 +236,7 @@ function TodoCard({ todo, list, rows, tz, toast, onStarted }: { todo: SidewalkTo
       </div>
       {todo.status !== "todo" && todo.checked_at && (
         <div className={styles.cardMeta}>
-          Reported {todo.status === "clear" ? "clear" : "not clear"} by {todo.checked_by_name || "crew"}, {when(todo.checked_at, tz)}
+          <span className={todo.status === "clear" ? extra.tagClear : extra.tagNotClear}>{todo.status === "clear" ? "✓ Clear" : "✕ Not clear"}</span> Reported by {todo.checked_by_name || "crew"}, {when(todo.checked_at, tz)}
         </div>
       )}
       {before && (
@@ -244,10 +248,10 @@ function TodoCard({ todo, list, rows, tz, toast, onStarted }: { todo: SidewalkTo
         <>
           <div className={styles.hint}>Is the sidewalk clear?</div>
           <div className={styles.row} style={{ marginTop: 6 }}>
-            <button type="button" className={`${styles.btn} ${styles.sec}`} disabled={busy} onClick={() => void report("clear")} data-testid="todo-is-clear">
+            <button type="button" className={`${styles.btn} ${extra.btnClear}`} disabled={busy} onClick={() => void report("clear")} data-testid="todo-is-clear">
               Yes, clear
             </button>
-            <button type="button" className={styles.btn} disabled={busy} onClick={() => void report("not_clear")} data-testid="todo-not-clear">
+            <button type="button" className={`${styles.btn} ${extra.btnNotClear}`} disabled={busy} onClick={() => void report("not_clear")} data-testid="todo-not-clear">
               Not clear
             </button>
           </div>
