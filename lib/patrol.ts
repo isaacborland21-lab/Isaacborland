@@ -189,6 +189,9 @@ export function crewColor(name: string | null | undefined): string {
   return CREW_COLORS[h % CREW_COLORS.length];
 }
 
+/** Work order patrol test sessions start with this, so graffiti patrol never shows or counts them. */
+export const WO_PATROL_PREFIX = "wo-";
+
 /** How long patrol tracks are kept before they are deleted. */
 export const KEEP_DAYS = 90;
 

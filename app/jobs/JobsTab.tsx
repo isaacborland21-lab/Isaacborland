@@ -10,6 +10,7 @@ import { apiJson, lookupPlace, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg, fmtDate, fmtTime } from "../graffiti/GraffitiTab";
 import { isNoConnection, onSynced, overlay, pendingOps, queue, tempId } from "@/lib/outbox";
 import OfflineBar from "../OfflineBar";
+import WorkOrderPatrol from "./WorkOrderPatrol";
 import { CITIES, CITY_NAMES, City, MAX_MINUTES, autoCity, fmtDur, isCity, money } from "@/lib/graffiti";
 import {
   BILL_MODES,
@@ -253,6 +254,7 @@ export default function JobsTab({ jtype, isOwner }: { jtype: JobType; isOwner: b
       </div>
 
       <OfflineBar />
+      {jtype === "workorders" && isOwner && <WorkOrderPatrol />}
       <div className={styles.stats}>
         <div className={`${styles.chip} ${styles.cReported}`}>
           <b><Count value={stats.open} /></b>
@@ -556,7 +558,6 @@ function AddForm({ jtype, canBill, toast, onCreated }: { jtype: JobType; canBill
         className={showErr && !title.trim() ? extra.blank : undefined}
         onChange={(e) => setTitle(e.target.value)}
       />
-
       <label className={styles.lbl} htmlFor={`jt-wo-${jtype}`}>
         {jtype === "workorders" ? "Work order #" : "Work order # (if there is one)"}
       </label>
