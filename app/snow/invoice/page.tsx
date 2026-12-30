@@ -152,7 +152,7 @@ export default function SnowInvoicePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spots, spotFilter, data]);
 
-  if (month === null || (!data && !error)) return <main className={styles.page}><div className={styles.bar}><p>Loading snow invoicing…</p></div></main>;
+  if (month === null || (!data && !error)) return <main className={styles.page}><div className={styles.bar}><p><a href="/?tab=snow">← Snow removal</a></p><p>Loading snow invoicing…</p></div></main>;
   if (!data) {
     return (
       <main className={styles.page}>

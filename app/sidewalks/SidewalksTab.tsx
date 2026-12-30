@@ -5,6 +5,7 @@ import styles from "../graffiti/graffiti.module.css";
 import extra from "./sidewalks.module.css";
 import { Count, TabInk } from "../motion";
 import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
+import { SheetTop, useSwipeClose } from "../swipeClose";
 import { apiJson, geocodeAddress, lookupPlace, nearestStreet, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg } from "../graffiti/GraffitiTab";
 import { MorePhotos } from "./MorePhotos";
@@ -870,6 +871,17 @@ function EditSheet({
   onDeleted: (id: number) => void;
 }) {
   const done = row.status === "done";
+  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [dismiss]);
   const [address, setAddress] = useState(row.address);
   const [day, setDay] = useState(row.work_date);
   const [arrived, setArrived] = useState(clockOf(row.arrived_at, tz));
@@ -888,7 +900,7 @@ function EditSheet({
   /** The measurement fields: the boxes, or (for an old one-number row with the boxes left empty) its saved total. */
   const area = (): Record<string, string> => ({ sections: secsJson(secs), sqft: secsBlank(secs) && legacy !== null ? String(legacy) : "" });
 
-  async function send(body: Record<string, string>, ok: string, close = true, photo?: { file: File; kind: "before" | "after"; at?: number }) {
+  async function send(body: Record<string, string>, ok: string, andClose = true, photo?: { file: File; kind: "before" | "after"; at?: number }) {
     if (busy) return;
     setBusy(true);
     try {
@@ -902,7 +914,7 @@ function EditSheet({
       const { row: saved } = await apiJson<{ row: Sidewalk }>(`/api/sidewalks/${row.id}`, { method: "PATCH", body: fd });
       onSaved(saved);
       toast(ok);
-      if (close) onClose();
+      if (andClose) close();
     } catch (e) {
       toast(`Not saved: ${errMsg(e)}`);
     } finally {
@@ -927,7 +939,7 @@ function EditSheet({
       await apiJson(`/api/sidewalks/${row.id}`, { method: "DELETE" });
       onDeleted(row.id);
       toast("Deleted");
-      onClose();
+      close();
     } catch (e) {
       toast(`Not deleted: ${errMsg(e)}`);
       setBusy(false);
@@ -938,12 +950,14 @@ function EditSheet({
 
   return (
     <div
+      ref={back}
       className={styles.overlay}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) dismiss();
       }}
     >
-      <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Property details">
+      <div ref={panel} className={styles.sheet} role="dialog" aria-modal="true" aria-label="Property details">
+        <SheetTop onClose={dismiss} />
         <span className={`${styles.badge} ${done ? styles.bRemoved : styles.bInProgress}`}>{statusLabel(row)}</span>
         <h2>{row.address}</h2>
         <div className={styles.small}>
@@ -1028,7 +1042,7 @@ function EditSheet({
           <button type="button" className={styles.btn} disabled={busy} onClick={save} data-testid="save-changes">
             Save
           </button>
-          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={onClose}>
+          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={dismiss}>
             Close
           </button>
         </div>

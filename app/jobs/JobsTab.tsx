@@ -6,6 +6,7 @@ import styles from "../graffiti/graffiti.module.css";
 import extra from "./jobs.module.css";
 import { Count, TabInk } from "../motion";
 import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
+import { SheetTop, useSwipeClose } from "../swipeClose";
 import { apiJson, lookupPlace, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg, fmtDate, fmtTime } from "../graffiti/GraffitiTab";
 import { isNoConnection, onSynced, overlay, pendingOps, queue, tempId } from "@/lib/outbox";
@@ -655,6 +656,7 @@ function JobSheet({
   onSaved: (job: Job) => void;
   onDeleted: (id: number) => void;
 }) {
+  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true });
   const [title, setTitle] = useState(job.title);
   const [wo, setWo] = useState(job.wo_number ?? "");
   const [city, setCity] = useState<City>(job.city);
@@ -677,7 +679,7 @@ function JobSheet({
   };
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -685,7 +687,7 @@ function JobSheet({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, [dismiss]);
 
   async function save(extra: Record<string, string> = {}, photo?: File, message = "Updated") {
     if (busy) return;
@@ -724,7 +726,7 @@ function JobSheet({
       }
       onSaved(saved);
       toast(message);
-      onClose();
+      close();
     } catch (e) {
       toast(errMsg(e));
     } finally {
@@ -740,7 +742,7 @@ function JobSheet({
       await apiJson<{ ok: true }>(`/api/jobs/${jtype}/${job.id}`, { method: "DELETE" });
       onDeleted(job.id);
       toast("Deleted");
-      onClose();
+      close();
     } catch (e) {
       toast(errMsg(e));
       setBusy(false);
@@ -755,12 +757,14 @@ function JobSheet({
 
   return (
     <div
+      ref={back}
       className={styles.overlay}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) dismiss();
       }}
     >
-      <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Job details">
+      <div ref={panel} className={styles.sheet} role="dialog" aria-modal="true" aria-label="Job details">
+        <SheetTop onClose={dismiss} />
         <span className={`${styles.badge} ${BADGE[job.status]}`}>{JOB_STATUS_LABEL[job.status]}</span>
         <h2>{(job.wo_number ? `#${job.wo_number} · ` : "") + job.title}</h2>
         <div className={styles.small}>{meta}</div>
@@ -904,7 +908,7 @@ function JobSheet({
           <button type="button" className={styles.btn} disabled={busy} data-testid="save-changes" onClick={() => save()}>
             Save changes
           </button>
-          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={onClose}>
+          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={dismiss}>
             Close
           </button>
         </div>

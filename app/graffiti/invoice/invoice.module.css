@@ -10,6 +10,7 @@
   color: var(--ink);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   padding: 12px 0 40px;
+  padding-top: calc(12px + env(safe-area-inset-top)); /* clear of the iPhone clock and notch in the app */
 }
 
 .page *,

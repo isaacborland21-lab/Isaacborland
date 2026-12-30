@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import g from "../graffiti/graffiti.module.css";
 import s from "./snow.module.css";
 import { Caret, Expand, TabInk } from "../motion";
+import { PhotoViewer } from "../PhotoViewer";
+import { useSwipeClose } from "../swipeClose";
 import { LeafletNS, SAT_ATTRIBUTION, SAT_PLACES_URL, SAT_STREETS_URL, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
 import { fmtDistance, metersBetween } from "@/lib/snow";
 import { ErasePt, eraseLine, polygonHit } from "@/lib/planErase";
@@ -965,52 +967,8 @@ function PhotoThumbs({ photos, onRemove, large }: { photos?: LocationPhoto[]; on
           );
         })}
       </div>
-      {viewer !== null && <PhotoLightbox photos={photos} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} />}
+      {viewer !== null && photos[viewer] && <PhotoViewer photos={photos.map((p) => ({ url: snowPhotoUrl(p.name) ?? "" }))} index={viewer} onIndex={setViewer} onClose={() => setViewer(null)} />}
     </>
-  );
-}
-
-/** Full-screen photo viewer. Close with the X, a tap on the backdrop, or Escape; arrows page through. */
-function PhotoLightbox({ photos, index, onIndex, onClose }: { photos: LocationPhoto[]; index: number; onIndex: (i: number) => void; onClose: () => void }) {
-  const go = useCallback((d: number) => onIndex((index + d + photos.length) % photos.length), [index, photos.length, onIndex]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      else if (e.key === "ArrowRight") go(1);
-      else if (e.key === "ArrowLeft") go(-1);
-    };
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [go, onClose]);
-  const url = snowPhotoUrl(photos[index].name) ?? "";
-  return (
-    <div className={s.lightbox} role="dialog" aria-modal="true" aria-label="Location photo" onClick={onClose} data-testid="dispatch-lightbox">
-      <button type="button" className={s.lightboxClose} onClick={onClose} aria-label="Close photo" data-testid="dispatch-lightbox-close">
-        ×
-      </button>
-      {photos.length > 1 && (
-        <button type="button" className={`${s.lightboxNav} ${s.lightboxPrev}`} onClick={(e) => { e.stopPropagation(); go(-1); }} aria-label="Previous photo">
-          ‹
-        </button>
-      )}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img className={s.lightboxImg} src={url} alt="Location reference" onClick={(e) => e.stopPropagation()} />
-      {photos.length > 1 && (
-        <button type="button" className={`${s.lightboxNav} ${s.lightboxNext}`} onClick={(e) => { e.stopPropagation(); go(1); }} aria-label="Next photo">
-          ›
-        </button>
-      )}
-      {photos.length > 1 && (
-        <span className={s.lightboxCount}>
-          {index + 1} / {photos.length}
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -1078,6 +1036,7 @@ function PlowPlanModal({
   const [errText, setErrText] = useState("");
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const { back, panel, dismiss } = useSwipeClose(onClose, { unsaved: dirty });
   const [count, setCount] = useState(0);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -1440,7 +1399,7 @@ function PlowPlanModal({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") dismiss();
     };
     window.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -1449,7 +1408,7 @@ function PlowPlanModal({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, [dismiss]);
 
   async function deleteMap() {
     if (!confirmDel) {
@@ -1520,11 +1479,11 @@ function PlowPlanModal({
   }
 
   return (
-    <div className={s.modal} role="dialog" aria-modal="true" aria-label={`Plow plan for ${loc.name}`} onClick={onClose} data-testid="dispatch-plan-modal">
-      <div className={`${s.modalCard} ${s.modalWide}`} onClick={(e) => e.stopPropagation()}>
+    <div ref={back} className={s.modal} role="dialog" aria-modal="true" aria-label={`Plow plan for ${loc.name}`} onClick={dismiss} data-testid="dispatch-plan-modal">
+      <div ref={panel} className={`${s.modalCard} ${s.modalWide}`} onClick={(e) => e.stopPropagation()}>
         <div className={s.modalHead}>
           <h4>Where to plow — {loc.name}</h4>
-          <button type="button" className={s.modalClose} onClick={onClose} aria-label="Close" data-testid="dispatch-plan-close">
+          <button type="button" className={s.modalClose} onClick={dismiss} aria-label="Close" data-testid="dispatch-plan-close">
             ×
           </button>
         </div>
@@ -2364,6 +2323,7 @@ function OwnerLocationRow({
  * translucent pane trick as the per-spot editor, so overlaps stay uniform.
  */
 function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; onClose: () => void }) {
+  const { back, panel, dismiss } = useSwipeClose(onClose);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<{ remove: () => void } | null>(null);
   // Snapshot the board at open so a 15s poll doesn't tear the map down and rebuild it.
@@ -2445,11 +2405,11 @@ function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; on
   }, []);
 
   return (
-    <div className={s.modal} role="dialog" aria-modal="true" aria-label="Master plow map" onClick={onClose} data-testid="dispatch-master-modal">
-      <div className={`${s.modalCard} ${s.modalWide}`} onClick={(e) => e.stopPropagation()}>
+    <div ref={back} className={s.modal} role="dialog" aria-modal="true" aria-label="Master plow map" onClick={dismiss} data-testid="dispatch-master-modal">
+      <div ref={panel} className={`${s.modalCard} ${s.modalWide}`} onClick={(e) => e.stopPropagation()}>
         <div className={s.modalHead}>
           <h4>Master plow map</h4>
-          <button type="button" className={s.modalClose} onClick={onClose} aria-label="Close" data-testid="dispatch-master-close">
+          <button type="button" className={s.modalClose} onClick={dismiss} aria-label="Close" data-testid="dispatch-master-close">
             ×
           </button>
         </div>
@@ -2511,10 +2471,11 @@ function AerialPinMap({ value, onChange }: { value: { lat: number; lng: number }
 
 function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocation; onPatch: (l: DispatchLocation) => void; say: (m: string) => void; onClose: () => void }) {
   const [name, setName] = useState(loc.name);
+  const [pinTouched, setPinTouched] = useState(false);
+  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true, unsaved: pinTouched });
   const [address, setAddress] = useState(loc.address ?? "");
   const [notes, setNotes] = useState(loc.notes ?? "");
   const [pin, setPin] = useState<{ lat: number; lng: number } | null>(loc.lat !== null && loc.lng !== null ? { lat: loc.lat, lng: loc.lng } : null);
-  const [pinTouched, setPinTouched] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [geoBusy, setGeoBusy] = useState(false);
   const [geoMsg, setGeoMsg] = useState("");
@@ -2522,7 +2483,7 @@ function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocati
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") dismiss();
     };
     window.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
@@ -2531,7 +2492,7 @@ function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocati
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, [dismiss]);
 
   async function findOnMap() {
     if (!address.trim()) return;
@@ -2575,7 +2536,7 @@ function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocati
         body: JSON.stringify(body),
       });
       onPatch({ ...location, photos: loc.photos });
-      onClose();
+      close();
       say("Spot updated.");
     } catch (e) {
       say(errMsg(e));
@@ -2584,11 +2545,11 @@ function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocati
   }
 
   return (
-    <div className={s.modal} role="dialog" aria-modal="true" aria-label={`Edit ${loc.name}`} onClick={onClose} data-testid="dispatch-edit-modal">
-      <div className={s.modalCard} onClick={(e) => e.stopPropagation()}>
+    <div ref={back} className={s.modal} role="dialog" aria-modal="true" aria-label={`Edit ${loc.name}`} onClick={dismiss} data-testid="dispatch-edit-modal">
+      <div ref={panel} className={s.modalCard} onClick={(e) => e.stopPropagation()}>
         <div className={s.modalHead}>
           <h4>Edit spot</h4>
-          <button type="button" className={s.modalClose} onClick={onClose} aria-label="Close" data-testid="dispatch-edit-close">
+          <button type="button" className={s.modalClose} onClick={dismiss} aria-label="Close" data-testid="dispatch-edit-close">
             ×
           </button>
         </div>
@@ -2650,7 +2611,7 @@ function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocati
           <button type="button" className={g.btn} disabled={saving || !name.trim()} onClick={() => void save()} data-testid="dispatch-edit-save">
             {saving ? "Saving…" : "Save changes"}
           </button>
-          <button type="button" className={`${g.btn} ${g.sec}`} disabled={saving} onClick={onClose}>
+          <button type="button" className={`${g.btn} ${g.sec}`} disabled={saving} onClick={dismiss}>
             Cancel
           </button>
         </div>

@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { ChangeEvent, FormEvent, MouseEvent } from "react";
 import styles from "./graffiti.module.css";
 import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
+import { SheetTop, useSwipeClose } from "../swipeClose";
 import {
   CHEMICAL_OPTIONS,
   canDeleteTag,
@@ -1886,6 +1887,7 @@ function IncidentSheet({
   /** The owner or a Manager: may delete finished tags (the server checks this again). */
   manager: boolean;
 }) {
+  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true });
   const [addr, setAddr] = useState(inc.address ?? "");
   const [notes, setNotes] = useState(inc.notes ?? "");
   const [mins, setMins] = useState(inc.duration_min != null ? String(inc.duration_min) : "");
@@ -1920,7 +1922,7 @@ function IncidentSheet({
   }
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -1928,7 +1930,7 @@ function IncidentSheet({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, [dismiss]);
 
   async function save(extra: Record<string, string> = {}, photo?: File, message = "Updated") {
     if (busy) return;
@@ -1965,7 +1967,7 @@ function IncidentSheet({
       }
       onSaved(incident);
       toast(message);
-      onClose();
+      close();
     } catch (e) {
       toast(errMsg(e));
     } finally {
@@ -1981,7 +1983,7 @@ function IncidentSheet({
       await apiJson<{ ok: true }>(`/api/graffiti/incidents/${inc.id}`, { method: "DELETE" });
       onDeleted(inc.id);
       toast("Deleted");
-      onClose();
+      close();
     } catch (e) {
       toast(errMsg(e));
       setBusy(false);
@@ -1995,12 +1997,14 @@ function IncidentSheet({
 
   return (
     <div
+      ref={back}
       className={styles.overlay}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) dismiss();
       }}
     >
-      <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Incident details">
+      <div ref={panel} className={styles.sheet} role="dialog" aria-modal="true" aria-label="Incident details">
+        <SheetTop onClose={dismiss} />
         <span className={`${styles.badge} ${BADGE[inc.status]}`}>{STATUS_LABEL[inc.status]}</span>
         {inc.urgent && inc.status !== "removed" && <span className={`${styles.badge} ${styles.bUrgent}`} style={{ marginLeft: 6 }}>Urgent</span>}
         <h2>{inc.address || `${inc.lat.toFixed(5)}, ${inc.lng.toFixed(5)}`}</h2>
@@ -2220,7 +2224,7 @@ function IncidentSheet({
           <button type="button" className={styles.btn} disabled={busy} onClick={() => save()}>
             Save changes
           </button>
-          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={onClose}>
+          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={dismiss}>
             Close
           </button>
         </div>

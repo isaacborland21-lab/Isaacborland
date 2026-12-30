@@ -81,8 +81,8 @@
 /* detail sheet */
 .sheetBg { position: fixed; inset: 0; background: rgba(4,8,16,.55); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 60; }
 .sheetBgShow { opacity: 1; pointer-events: auto; }
-.sheet { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%) translateY(102%); width: 100%; max-width: 520px; background: var(--surface); border: 1px solid var(--surface-border); border-bottom: 0; border-radius: 18px 18px 0 0; padding: 18px 20px 30px; z-index: 61; transition: transform .26s cubic-bezier(.2,.8,.2,1); box-shadow: 0 -16px 40px rgba(0,0,0,.45); }
-.sheetShow { transform: translateX(-50%) translateY(0); }
+.sheet { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%) translateY(102%); width: 100%; max-width: 520px; background: var(--surface); border: 1px solid var(--surface-border); border-bottom: 0; border-radius: 18px 18px 0 0; padding: 18px 20px calc(30px + env(safe-area-inset-bottom)); z-index: 61; visibility: hidden; transition: transform .26s cubic-bezier(.2,.8,.2,1), visibility 0s .26s; box-shadow: 0 -16px 40px rgba(0,0,0,.45); }
+.sheetShow { transform: translateX(-50%) translateY(0); visibility: visible; transition: transform .26s cubic-bezier(.2,.8,.2,1), visibility 0s; }
 .sheetName { margin: 2px 0 2px; font-size: 18px; font-weight: 800; }
 .sheetWhen { color: var(--text-dim); font-size: 13px; margin-bottom: 14px; }
 .allday { color: var(--booked); font-size: 13px; font-weight: 700; margin-bottom: 12px; }
@@ -91,7 +91,7 @@
 .ev:first-of-type { border-top: 0; }
 .evAt { flex: 0 0 76px; color: var(--ice); font-weight: 700; font-size: 13px; }
 .evT { font-size: 14.5px; }
-.closex { position: absolute; top: 12px; right: 15px; border: 0; background: none; color: var(--text-dim); font-size: 22px; cursor: pointer; line-height: 1; }
+.closex { position: sticky; top: 0; z-index: 1; float: right; width: 44px; height: 44px; margin: -8px -10px 0 8px; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 12%, var(--surface)); color: var(--text); font-size: 26px; cursor: pointer; line-height: 1; }
 
 /* hand-set status (tap a block -> busy / on snow / out) */
 .handSet { border-style: dashed; border-width: 1.5px; }
@@ -111,7 +111,7 @@
 .setClear { margin-top: 10px; width: 100%; min-height: 42px; border-radius: 10px; border: 1px solid var(--surface-border); background: transparent; color: var(--text-dim); font-size: 14px; font-weight: 700; cursor: pointer; }
 .setErr { margin-top: 8px; color: var(--out); font-size: 13px; font-weight: 600; }
 .calHead { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--text-dim); margin-bottom: 8px; }
-.sheet { max-height: 88vh; overflow-y: auto; }
+.sheet { max-height: 88vh; overflow-y: auto; overscroll-behavior: contain; }
 
 /* cold glass */
 .boardwrap,
