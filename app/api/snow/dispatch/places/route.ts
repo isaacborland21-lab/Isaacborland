@@ -87,11 +87,13 @@ export async function POST(request: Request) {
   if (place.error) return dbError(place.error.message);
   const placeId = Number(place.data.id);
 
+  const locationIds: number[] = [];
   for (const rid of routeIds) {
     const last = await db.from("snow_dispatch_locations").select("position").eq("route_id", rid).order("position", { ascending: false }).limit(1);
     const pos = (last.data?.[0]?.position ?? -1) + 1;
-    const ins = await db.from("snow_dispatch_locations").insert({ route_id: rid, place_id: placeId, label: n.name, position: pos });
+    const ins = await db.from("snow_dispatch_locations").insert({ route_id: rid, place_id: placeId, label: n.name, position: pos }).select("id").single();
     if (ins.error) return dbError(ins.error.message);
+    locationIds.push(Number(ins.data.id));
   }
-  return NextResponse.json({ place_id: placeId, added: routeIds.length }, { headers: noStore });
+  return NextResponse.json({ place_id: placeId, location_ids: locationIds, added: routeIds.length }, { headers: noStore });
 }

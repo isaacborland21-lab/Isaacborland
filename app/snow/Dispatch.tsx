@@ -6,8 +6,10 @@ import s from "./snow.module.css";
 import { Caret, Expand, TabInk } from "../motion";
 import { PhotoViewer } from "../PhotoViewer";
 import { useSwipeClose } from "../swipeClose";
-import { LeafletNS, SAT_ATTRIBUTION, SAT_PLACES_URL, SAT_STREETS_URL, SAT_TILE_URL, apiJson, geocodeAddress, loadLeaflet, shrinkPhoto, snowPhotoUrl } from "../graffiti/clientUtil";
+import { LeafletNS, SAT_ATTRIBUTION, SAT_PLACES_URL, SAT_STREETS_URL, SAT_TILE_URL, apiJson, loadLeaflet, snowPhotoUrl } from "../graffiti/clientUtil";
 import { fmtDistance, metersBetween } from "@/lib/snow";
+import { fmtTime } from "@/lib/snowRouteOrder";
+import { ManageView } from "./Manage";
 import { ErasePt, eraseLine, polygonHit } from "@/lib/planErase";
 import {
   Crew,
@@ -16,7 +18,6 @@ import {
   DispatchStatus,
   DEFAULT_PLOW_WIDTH,
   LocationPhoto,
-  MAX_PHOTOS_PER_LOCATION,
   PLOW_COLORS,
   PLOW_OPACITY,
   PLOW_WIDTHS,
@@ -33,10 +34,9 @@ import {
   sortByPosition,
   sortForCrew,
   spotElapsedMs,
-  totalDoneMs,
 } from "@/lib/snowDispatch";
 
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
+export const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong.");
 
 /** Re-renders every 30s while enabled, so live "in progress" timers tick up. */
 function useNow(enabled: boolean): number {
@@ -76,10 +76,10 @@ function TimeChip({ loc, now }: { loc: DispatchLocation; now: number }) {
 // Crew see "My snow list" — their spots, tap Start / Done, open the map. The owner sees the whole board:
 // every route with its progress, who has how many, and the controls to import locations and assign them.
 
-type Here = { lat: number; lng: number; acc: number } | null;
-type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; canSetStorm?: boolean; snowType?: SnowType; me?: string };
+export type Here = { lat: number; lng: number; acc: number } | null;
+export type Board = { routes: DispatchRoute[]; locations: DispatchLocation[]; crew: Crew[]; owner: boolean; canManage: boolean; canSetStorm?: boolean; snowType?: SnowType; me?: string };
 
-const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
+export const statusClass: Record<DispatchStatus, string> = { todo: s.stTodo, in_progress: s.stProg, done: s.stDone };
 
 // Toolbar icons — kept inline so they inherit the link color and stay crisp on mobile.
 function MapIcon() {
@@ -109,7 +109,7 @@ function RefreshIcon() {
 }
 
 /** A tappable directions link for a spot: its pin when it has one, otherwise the typed address. */
-function mapsLink(loc: { address: string | null; lat: number | null; lng: number | null }): string {
+export function mapsLink(loc: { address: string | null; lat: number | null; lng: number | null }): string {
   const q = loc.lat !== null && loc.lng !== null ? `${loc.lat},${loc.lng}` : loc.address ?? "";
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
 }
@@ -186,11 +186,10 @@ export default function Dispatch({
     const myRouteIds = new Set((board.routes ?? []).filter((r) => (r.assignees ?? []).some((a) => a.user_id === board.me)).map((r) => r.id));
     if (board.me && board.locations.some((l) => l.assigned_to === board.me || myRouteIds.has(l.route_id))) setView("mine");
   }, [board]);
-  const locById = useMemo(() => new Map((board?.locations ?? []).map((l) => [l.id, l])), [board]);
   const now = useNow(active);
 
   function patchLocation(next: DispatchLocation) {
-    setBoard((b) => (b ? { ...b, locations: b.locations.map((l) => (l.id === next.id ? next : l)) } : b));
+    setBoard((b) => (b ? { ...b, locations: b.locations.map((l) => (l.id === next.id ? { ...l, ...next } : l)) } : b));
   }
 
   async function resetAll() {
@@ -294,12 +293,7 @@ export default function Dispatch({
       ) : view === "status" ? (
         <StatusView active={active} />
       ) : view === "manage" ? (
-        <>
-          <p className={s.progSub}>Set up routes and spots. A spot can live on several routes — they share one map and photos, with a separate status on each.</p>
-          <NewSpotForm board={board} onReload={load} say={say} />
-          <SpotsCatalog board={board} onReload={load} say={say} />
-          <OwnerBoard board={board} here={here} now={now} onReload={load} onPatch={patchLocation} say={say} locById={locById} />
-        </>
+        <ManageView board={board} here={here} onReload={load} onPatch={patchLocation} say={say} />
       ) : (
         <>
           <BoardSummary board={board} />
@@ -485,61 +479,6 @@ function StatusByPerson({ locations, routes }: { locations: StatusLoc[]; routes:
   );
 }
 
-/** Owner: add one spot and pick which routes it goes on (multi-select). The spot's map is shared across them. */
-function NewSpotForm({ board, onReload, say }: { board: Board; onReload: () => Promise<void>; say: (m: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [address, setAddress] = useState("");
-  const [routeIds, setRouteIds] = useState<number[]>([]);
-  const [busy, setBusy] = useState(false);
-  const toggle = (id: number) => setRouteIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
-  async function add() {
-    if (!name.trim()) return;
-    setBusy(true);
-    try {
-      const r = await apiJson<{ added: number }>("/api/snow/dispatch/places", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, address, route_ids: routeIds }) });
-      setName("");
-      setAddress("");
-      setRouteIds([]);
-      setOpen(false);
-      await onReload();
-      say(r.added ? `Spot added to ${r.added} route${r.added === 1 ? "" : "s"}.` : "Spot added to your list.");
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className={s.catalog}>
-      <button type="button" className={s.catalogHead} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="dispatch-newspot-toggle">
-        <span className={s.locCaret}>
-          <Caret open={open} />
-        </span>
-        + Add a spot
-      </button>
-      <Expand open={open}>
-        <div className={s.catalogBody}>
-          <input className={s.spotName} maxLength={160} placeholder="Spot name (e.g. Warbler lot)" value={name} onChange={(e) => setName(e.target.value)} data-testid="dispatch-newspot-name" />
-          <input className={s.spotName} maxLength={200} placeholder="Address (optional)" value={address} onChange={(e) => setAddress(e.target.value)} />
-          <p className={s.progSub}>On which routes? A spot can be on several — they share one map.</p>
-          <div className={s.routePick}>
-            {board.routes.map((r) => (
-              <label key={r.id} className={`${s.routeOpt} ${routeIds.includes(r.id) ? s.routeOptOn : ""}`}>
-                <input type="checkbox" checked={routeIds.includes(r.id)} onChange={() => toggle(r.id)} />
-                {r.name}
-              </label>
-            ))}
-          </div>
-          <button type="button" className={`${g.btn} ${g.block}`} disabled={busy || !name.trim()} onClick={() => void add()} data-testid="dispatch-newspot-add">
-            {busy ? "Adding…" : routeIds.length ? `Add to ${routeIds.length} route${routeIds.length === 1 ? "" : "s"}` : "Add to list"}
-          </button>
-        </div>
-      </Expand>
-    </div>
-  );
-}
-
 /** Owner: assign a route to a group of people (toggle each crew member on/off). */
 /** Assign a route to one or more people: a dropdown of crew not yet on it, an "Add person" button below, and
  *  a removable chip per person already on the route. Everyone on the route sees all of its spots. */
@@ -665,7 +604,10 @@ function CrewList({
       <ProgressBar p={prog} />
       {groups.map(({ route, locs }) => (
         <div key={route.id} className={s.routeGroup}>
-          <div className={s.routeGroupHead}>{route.name}</div>
+          <div className={s.routeGroupHead}>
+            {route.name}
+            {route.start_time ? ` · starts ${fmtTime(route.start_time)}` : ""}
+          </div>
           {locs.map((l) => (
             <LocationRow
               key={l.id}
@@ -757,6 +699,7 @@ function LocationRow({
         <span className={s.locName}>{loc.name}</span>
         <span className={s.locMetaInline}>
           {showAssignee && loc.assigned_name && <span className={s.locWho}>{loc.assigned_name}</span>}
+          {loc.by_time && loc.status !== "done" && <span className={s.byChip}>by {fmtTime(loc.by_time)}</span>}
           <TimeChip loc={loc} now={now} />
           {dist && <span className={s.locDist}>{dist}</span>}
         </span>
@@ -823,7 +766,7 @@ function LocationRow({
 
 // ---------------- shared bits ----------------
 
-function ProgressBar({ p }: { p: Progress }) {
+export function ProgressBar({ p }: { p: Progress }) {
   const pct = (n: number) => (p.total ? (n / p.total) * 100 : 0);
   return (
     <div className={s.bar} role="img" aria-label={`${p.done} done, ${p.in_progress} in progress, ${p.todo} to do`}>
@@ -944,7 +887,7 @@ function AssignSpot({ loc, crew, onPatch, say }: { loc: DispatchLocation; crew: 
 
 // ---------------- photos ----------------
 
-function PhotoThumbs({ photos, onRemove, large }: { photos?: LocationPhoto[]; onRemove?: (id: number) => void; large?: boolean }) {
+export function PhotoThumbs({ photos, onRemove, large }: { photos?: LocationPhoto[]; onRemove?: (id: number) => void; large?: boolean }) {
   const [viewer, setViewer] = useState<number | null>(null);
   if (!photos || photos.length === 0) return null;
   return (
@@ -971,8 +914,6 @@ function PhotoThumbs({ photos, onRemove, large }: { photos?: LocationPhoto[]; on
     </>
   );
 }
-
-// ---------------- add a location (owner, with address + photos) ----------------
 
 // ---------------- plow plan: draw where to plow on the aerial map ----------------
 
@@ -1005,7 +946,7 @@ const TOOLS: [Exclude<Tool, null>, string][] = [
 ];
 
 /** Aerial map of one spot with the plow plan drawn on it. Owner can draw per snow type; crew view is read-only. */
-function PlowPlanModal({
+export function PlowPlanModal({
   loc,
   canEdit,
   dayType,
@@ -1586,696 +1527,6 @@ function PlowPlanModal({
   );
 }
 
-function AddLocationForm({ route, onReload, say }: { route: DispatchRoute; onReload: () => Promise<void>; say: (m: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [address, setAddress] = useState("");
-  const [pin, setPin] = useState<{ lat: number; lng: number } | null>(null);
-  const [geoBusy, setGeoBusy] = useState(false);
-  const [geoMsg, setGeoMsg] = useState("");
-  const [notes, setNotes] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
-  const [saving, setSaving] = useState(false);
-
-  async function findOnMap() {
-    if (!address.trim()) return;
-    setGeoBusy(true);
-    setGeoMsg("");
-    try {
-      const hit = await geocodeAddress(address);
-      setPin(hit);
-      setGeoMsg(hit ? "Pin set from address ✓" : "Couldn't place that address — it'll still be saved as text.");
-    } finally {
-      setGeoBusy(false);
-    }
-  }
-
-  async function save() {
-    if (!name.trim()) return;
-    setSaving(true);
-    try {
-      const addr = address.trim();
-      let pinNow = pin;
-      if (addr && !pinNow) {
-        try {
-          pinNow = await geocodeAddress(addr);
-        } catch {
-          /* geocode is best-effort; the address is still saved as text */
-        }
-      }
-      const res = await apiJson<{ locations: DispatchLocation[] }>(`/api/snow/dispatch/routes/${route.id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          match: !!route.pdf_route_id,
-          locations: [{ name, address: addr || null, lat: pinNow?.lat ?? null, lng: pinNow?.lng ?? null, notes: notes.trim() || null }],
-        }),
-      });
-      const loc = res.locations?.[0];
-      let photoFail = 0;
-      if (loc && files.length) {
-        for (const f of files.slice(0, MAX_PHOTOS_PER_LOCATION)) {
-          try {
-            const blob = await shrinkPhoto(f);
-            const fd = new FormData();
-            fd.append("photo", blob, "photo.jpg");
-            await apiJson(`/api/snow/dispatch/locations/${loc.id}/photos`, { method: "POST", body: fd });
-          } catch {
-            photoFail++;
-          }
-        }
-      }
-      setName("");
-      setAddress("");
-      setPin(null);
-      setGeoMsg("");
-      setNotes("");
-      setFiles([]);
-      setOpen(false);
-      await onReload();
-      say(photoFail ? `Location added; ${photoFail} photo${photoFail === 1 ? "" : "s"} couldn't upload.` : "Location added.");
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (!open) {
-    return (
-      <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => setOpen(true)} data-testid="dispatch-add-detailed">
-        + Add one with address & photos
-      </button>
-    );
-  }
-
-  return (
-    <div className={s.addForm} data-testid="dispatch-add-form">
-      <label className={g.lbl} htmlFor={`add-name-${route.id}`}>
-        Location name
-      </label>
-      <input id={`add-name-${route.id}`} type="text" maxLength={160} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Tinworks lot" />
-
-      <label className={g.lbl} htmlFor={`add-addr-${route.id}`}>
-        Address (optional)
-      </label>
-      <div className={s.addrRow}>
-        <input
-          id={`add-addr-${route.id}`}
-          type="text"
-          maxLength={200}
-          value={address}
-          onChange={(e) => {
-            setAddress(e.target.value);
-            setPin(null);
-            setGeoMsg("");
-          }}
-          placeholder="123 N Rouse Ave, Bozeman MT"
-        />
-        <button type="button" className={`${g.btn} ${g.sec}`} disabled={geoBusy || !address.trim()} onClick={() => void findOnMap()} data-testid="dispatch-geocode">
-          {geoBusy ? "Finding…" : "Find on map"}
-        </button>
-      </div>
-      {geoMsg && <p className={s.pinLine}>{geoMsg}</p>}
-
-      <label className={g.lbl} htmlFor={`add-notes-${route.id}`}>
-        Notes (optional)
-      </label>
-      <textarea id={`add-notes-${route.id}`} rows={2} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Plow the driveway, not the alley. Gate code 0107." />
-
-      <label className={g.lbl} htmlFor={`add-photos-${route.id}`}>
-        Photos (optional, up to {MAX_PHOTOS_PER_LOCATION})
-      </label>
-      <input
-        id={`add-photos-${route.id}`}
-        type="file"
-        accept="image/*"
-        multiple
-        onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
-        data-testid="dispatch-add-photos"
-      />
-      {files.length > 0 && <p className={s.pinLine}>{files.length} photo{files.length === 1 ? "" : "s"} selected</p>}
-
-      <div className={s.actions}>
-        <button type="button" className={g.btn} disabled={saving || !name.trim()} onClick={() => void save()} data-testid="dispatch-add-save">
-          {saving ? "Adding…" : "Add location"}
-        </button>
-        <button type="button" className={`${g.btn} ${g.sec}`} disabled={saving} onClick={() => setOpen(false)}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ---------------- owner board ----------------
-
-/** One shared spot and the routes it currently sits on. Derived from the board (every placement carries its place). */
-type Spot = { place_id: number; place_name: string; address: string | null; onRoutes: { route_id: number; loc_id: number; label: string; status: DispatchStatus }[] };
-function spotsFromBoard(board: Board): Spot[] {
-  const byPlace = new Map<number, Spot>();
-  for (const l of board.locations) {
-    let sp = byPlace.get(l.place_id);
-    if (!sp) {
-      sp = { place_id: l.place_id, place_name: l.place_name || l.name, address: l.address, onRoutes: [] };
-      byPlace.set(l.place_id, sp);
-    }
-    sp.onRoutes.push({ route_id: l.route_id, loc_id: l.id, label: l.name, status: l.status });
-  }
-  return Array.from(byPlace.values()).sort((a, b) => a.place_name.localeCompare(b.place_name));
-}
-
-/** The master list of spots: every spot once, the routes it's on, rename / delete / add-to-route. */
-function SpotsCatalog({ board, onReload, say }: { board: Board; onReload: () => Promise<void>; say: (m: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const spots = useMemo(() => spotsFromBoard(board), [board]);
-  const routeName = useMemo(() => new Map(board.routes.map((r) => [r.id, r.name])), [board.routes]);
-  const shared = spots.filter((sp) => sp.onRoutes.length > 1).length;
-  return (
-    <div className={s.catalog} data-testid="dispatch-spots-catalog">
-      <button type="button" className={s.catalogHead} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="dispatch-spots-toggle">
-        <span className={s.locCaret}>
-          <Caret open={open} />
-        </span>
-        All spots ({spots.length}){shared > 0 ? ` · ${shared} shared across routes` : ""}
-      </button>
-      <Expand open={open}>
-        <div className={s.catalogBody}>
-          <p className={s.progSub}>One row per spot. A spot can sit on several routes — they share one map and photos, but each route tracks its own status. Rename or delete here and it changes everywhere.</p>
-          {spots.map((sp) => (
-            <SpotRow key={sp.place_id} sp={sp} board={board} routeName={routeName} onReload={onReload} say={say} />
-          ))}
-        </div>
-      </Expand>
-    </div>
-  );
-}
-
-function SpotRow({ sp, board, routeName, onReload, say }: { sp: Spot; board: Board; routeName: Map<number, string>; onReload: () => Promise<void>; say: (m: string) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [name, setName] = useState(sp.place_name);
-  const onRouteIds = new Set(sp.onRoutes.map((r) => r.route_id));
-  const addable = board.routes.filter((r) => !onRouteIds.has(r.id));
-
-  async function rename() {
-    const next = name.trim();
-    if (!next || next === sp.place_name) {
-      setName(sp.place_name);
-      return;
-    }
-    setBusy(true);
-    try {
-      await apiJson(`/api/snow/dispatch/places/${sp.place_id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: next }) });
-      await onReload();
-      say("Spot renamed.");
-    } catch (e) {
-      say(errMsg(e));
-      setName(sp.place_name);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function addTo(routeId: number) {
-    setBusy(true);
-    try {
-      await apiJson(`/api/snow/dispatch/routes/${routeId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ place_id: sp.place_id, label: sp.place_name }) });
-      await onReload();
-      say(`Added to ${routeName.get(routeId) ?? "route"}.`);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function del() {
-    if (typeof window !== "undefined" && !window.confirm(`Delete “${sp.place_name}” from every route? This also deletes its shared map and photos.`)) return;
-    setBusy(true);
-    try {
-      await apiJson(`/api/snow/dispatch/places/${sp.place_id}`, { method: "DELETE" });
-      await onReload();
-      say("Spot deleted.");
-    } catch (e) {
-      say(errMsg(e));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className={s.spotRow} data-testid="dispatch-spot-row">
-      <input className={s.spotName} value={name} disabled={busy} onChange={(e) => setName(e.target.value)} onBlur={() => void rename()} aria-label="Spot name" data-testid="dispatch-spot-name" />
-      {sp.address && <span className={s.spotAddr}>{sp.address}</span>}
-      <span className={s.spotRoutes}>
-        {sp.onRoutes.map((r) => (
-          <span key={r.loc_id} className={s.spotRouteChip}>
-            {routeName.get(r.route_id) ?? "route"}
-          </span>
-        ))}
-        {sp.onRoutes.length === 0 && <span className={s.spotNoRoute}>not on any route</span>}
-      </span>
-      <span className={s.spotActions}>
-        {addable.length > 0 && (
-          <select
-            className={s.spotAdd}
-            value=""
-            disabled={busy}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (v) void addTo(v);
-              e.target.value = "";
-            }}
-            aria-label={`Add ${sp.place_name} to a route`}
-            data-testid="dispatch-spot-addto"
-          >
-            <option value="">+ Add to route…</option>
-            {addable.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        )}
-        <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void del()} data-testid="dispatch-spot-del">
-          Delete
-        </button>
-      </span>
-    </div>
-  );
-}
-
-function OwnerBoard({
-  board,
-  here,
-  now,
-  onReload,
-  onPatch,
-  say,
-  locById,
-}: {
-  board: Board;
-  here: Here;
-  now: number;
-  onReload: () => Promise<void>;
-  onPatch: (l: DispatchLocation) => void;
-  say: (m: string) => void;
-  locById: Map<number, DispatchLocation>;
-}) {
-  const [newName, setNewName] = useState("");
-  const [adding, setAdding] = useState(false);
-
-  async function addRoute() {
-    if (!newName.trim()) return;
-    setAdding(true);
-    try {
-      await apiJson("/api/snow/dispatch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newName }),
-      });
-      setNewName("");
-      await onReload();
-      say("Route added.");
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setAdding(false);
-    }
-  }
-
-  return (
-    <div data-testid="dispatch-owner">
-      {sortByPosition(board.routes).map((route) => (
-        <RouteCard key={route.id} route={route} board={board} here={here} now={now} onReload={onReload} onPatch={onPatch} say={say} />
-      ))}
-
-      <div className={s.box}>
-        <h4>Add a route</h4>
-        <label className={g.lbl} htmlFor="disp-new-name">
-          Route name
-        </label>
-        <input id="disp-new-name" type="text" maxLength={80} placeholder="e.g. SR Mag route" value={newName} onChange={(e) => setNewName(e.target.value)} />
-        <button type="button" className={`${g.btn} ${g.block}`} style={{ marginTop: 12 }} disabled={adding || !newName.trim()} onClick={() => void addRoute()} data-testid="dispatch-add-route">
-          {adding ? "Adding…" : "Add route"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function RouteCard({
-  route,
-  board,
-  here,
-  now,
-  onReload,
-  onPatch,
-  say,
-}: {
-  route: DispatchRoute;
-  board: Board;
-  here: Here;
-  now: number;
-  onReload: () => Promise<void>;
-  onPatch: (l: DispatchLocation) => void;
-  say: (m: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [paste, setPaste] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [confirmDel, setConfirmDel] = useState(false);
-  const locs = useMemo(() => sortByPosition(board.locations.filter((l) => l.route_id === route.id)), [board.locations, route.id]);
-  const prog = progressOf(locs);
-  const routeTotal = totalDoneMs(locs);
-
-  async function addExisting(placeId: number) {
-    setImporting(true);
-    try {
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ place_id: placeId }),
-      });
-      await onReload();
-      say("Spot added to this route.");
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setImporting(false);
-    }
-  }
-
-  async function importList() {
-    if (!paste.trim()) return;
-    setImporting(true);
-    try {
-      const r = await apiJson<{ added: number }>(`/api/snow/dispatch/routes/${route.id}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: paste }),
-      });
-      setPaste("");
-      await onReload();
-      say(`Added ${r.added} spot${r.added === 1 ? "" : "s"}.`);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setImporting(false);
-    }
-  }
-
-  async function removeRoute() {
-    if (!confirmDel) {
-      setConfirmDel(true);
-      window.setTimeout(() => setConfirmDel(false), 4000);
-      return;
-    }
-    try {
-      await apiJson(`/api/snow/dispatch/routes/${route.id}`, { method: "DELETE" });
-      await onReload();
-      say(`${route.name} deleted.`);
-    } catch (e) {
-      say(errMsg(e));
-    }
-  }
-
-  return (
-    <div className={s.box} data-testid="dispatch-route">
-      <div className={s.routeCardHead}>
-        <button type="button" className={s.routeCardName} onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
-          {route.name}
-        </button>
-        <span className={s.progNums}>
-          {prog.done}/{prog.total}
-        </span>
-        <button
-          type="button"
-          className={`${s.routeDelBtn} ${confirmDel ? s.routeDelArmed : ""}`}
-          onClick={() => void removeRoute()}
-          data-testid="dispatch-del-route"
-          aria-label={`Delete route ${route.name}`}
-          title="Delete this route"
-        >
-          {confirmDel ? "Delete route?" : "🗑 Delete"}
-        </button>
-      </div>
-      <ProgressBar p={prog} />
-      {routeTotal > 0 && (
-        <p className={s.routeTotalLine} data-testid="dispatch-route-total">
-          ⏱ {fmtDuration(routeTotal)} of plowing logged on this route
-        </p>
-      )}
-
-      <Expand open={expanded}>
-        <div className={s.locList}>
-          {locs.map((l) => (
-            <OwnerLocationRow key={l.id} loc={l} board={board} here={here} now={now} onReload={onReload} onPatch={onPatch} say={say} />
-          ))}
-          {(() => {
-            const onHere = new Set(locs.map((l) => l.place_id));
-            const existing = spotsFromBoard(board).filter((sp) => !onHere.has(sp.place_id));
-            return existing.length > 0 ? (
-              <div className={s.actions}>
-                <select
-                  className={s.spotAdd}
-                  value=""
-                  disabled={importing}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (v) void addExisting(v);
-                    e.target.value = "";
-                  }}
-                  aria-label="Add an existing spot to this route"
-                  data-testid="dispatch-route-addexisting"
-                >
-                  <option value="">+ Add an existing spot (shares its map)…</option>
-                  {existing.map((sp) => (
-                    <option key={sp.place_id} value={sp.place_id}>
-                      {sp.place_name}
-                      {sp.onRoutes.length > 0 ? ` — on ${sp.onRoutes.length} route${sp.onRoutes.length === 1 ? "" : "s"}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null;
-          })()}
-          <AddLocationForm route={route} onReload={onReload} say={say} />
-
-          <label className={g.lbl} htmlFor={`disp-paste-${route.id}`}>
-            Or paste a quick list (one per line)
-          </label>
-          <textarea
-            id={`disp-paste-${route.id}`}
-            rows={3}
-            placeholder={"Tinworks Art\nStory Mill Community Center Lot\n1515 S Black Ave"}
-            value={paste}
-            onChange={(e) => setPaste(e.target.value)}
-            data-testid="dispatch-paste"
-          />
-          <div className={s.actions}>
-            <button type="button" className={g.btn} disabled={importing || !paste.trim()} onClick={() => void importList()} data-testid="dispatch-import">
-              {importing ? "Adding…" : "Add from list"}
-            </button>
-          </div>
-        </div>
-      </Expand>
-    </div>
-  );
-}
-
-function OwnerLocationRow({
-  loc,
-  board,
-  here,
-  now,
-  onReload,
-  onPatch,
-  say,
-}: {
-  loc: DispatchLocation;
-  board: Board;
-  here: Here;
-  now: number;
-  onReload: () => Promise<void>;
-  onPatch: (l: DispatchLocation) => void;
-  say: (m: string) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [planOpen, setPlanOpen] = useState(false);
-  const dayType: SnowType = board.snowType ?? "light";
-
-  function onPlanSaved(t: SnowType, geojson: PlanGeojson) {
-    const types = Array.from(new Set([...(loc.plan_types ?? []), t]));
-    onPatch({ ...loc, plan_types: types, plan: t === dayType ? geojson : loc.plan });
-  }
-
-  function onPlanDeleted(t: SnowType) {
-    const types = (loc.plan_types ?? []).filter((x) => x !== t);
-    onPatch({ ...loc, plan_types: types, plan: t === dayType ? null : loc.plan });
-  }
-
-  async function reset() {
-    setBusy(true);
-    try {
-      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "reset" }),
-      });
-      onPatch(location);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  // Other routes this same spot (place) is on, and routes it could move/add to.
-  const siblings = board.locations.filter((x) => x.place_id === loc.place_id && x.id !== loc.id);
-  const onRouteIds = new Set(board.locations.filter((x) => x.place_id === loc.place_id).map((x) => x.route_id));
-  const moveTargets = board.routes.filter((r) => !onRouteIds.has(r.id));
-  const routeName = new Map(board.routes.map((r) => [r.id, r.name]));
-
-  async function moveTo(routeId: number) {
-    setBusy(true);
-    try {
-      await apiJson(`/api/snow/dispatch/locations/${loc.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ route_id: routeId }) });
-      await onReload();
-      say(`Moved to ${routeName.get(routeId) ?? "route"}.`);
-    } catch (e) {
-      say(errMsg(e));
-      setBusy(false);
-    }
-  }
-
-  async function remove() {
-    // On other routes too → just take it off this one. Last copy → delete the whole spot (map + photos).
-    const lastCopy = siblings.length === 0;
-    if (lastCopy && typeof window !== "undefined" && !window.confirm(`Remove “${loc.name}”? It's only on this route, so this deletes the spot and its shared map and photos.`)) return;
-    setBusy(true);
-    try {
-      if (lastCopy) await apiJson(`/api/snow/dispatch/places/${loc.place_id}`, { method: "DELETE" });
-      else await apiJson(`/api/snow/dispatch/locations/${loc.id}`, { method: "DELETE" });
-      await onReload();
-    } catch (e) {
-      say(errMsg(e));
-      setBusy(false);
-    }
-  }
-
-  async function addPhotos(fileList: FileList | null) {
-    const files = Array.from(fileList ?? []);
-    if (files.length === 0) return;
-    setBusy(true);
-    let photos = loc.photos ?? [];
-    let failed = 0;
-    try {
-      for (const f of files) {
-        if ((photos?.length ?? 0) >= MAX_PHOTOS_PER_LOCATION) {
-          failed++;
-          continue;
-        }
-        try {
-          const blob = await shrinkPhoto(f);
-          const fd = new FormData();
-          fd.append("photo", blob, "photo.jpg");
-          const res = await apiJson<{ photos: LocationPhoto[] }>(`/api/snow/dispatch/locations/${loc.id}/photos`, { method: "POST", body: fd });
-          photos = res.photos;
-        } catch {
-          failed++;
-        }
-      }
-      onPatch({ ...loc, photos });
-      if (failed) say(`${failed} photo${failed === 1 ? "" : "s"} couldn't be added.`);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removePhoto(photoId: number) {
-    setBusy(true);
-    try {
-      const res = await apiJson<{ photos: LocationPhoto[] }>(`/api/snow/dispatch/locations/${loc.id}/photos/${photoId}`, { method: "DELETE" });
-      onPatch({ ...loc, photos: res.photos });
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const photoCount = loc.photos?.length ?? 0;
-
-  return (
-    <div className={s.ownerLoc} data-testid="dispatch-owner-loc">
-      <div className={s.ownerLocTop}>
-        <span className={`${s.stChip} ${statusClass[loc.status]}`}>{STATUS_LABEL[loc.status]}</span>
-        <span className={s.locName}>{loc.name}</span>
-        <TimeChip loc={loc} now={now} />
-      </div>
-      {loc.address && (
-        <a className={s.locAddr} href={mapsLink(loc)} target="_blank" rel="noreferrer">
-          📍 {loc.address}
-        </a>
-      )}
-      {siblings.length > 0 && (
-        <p className={s.alsoOn} data-testid="dispatch-also-on">
-          Shared spot · also on {siblings.map((x) => routeName.get(x.route_id) ?? "route").join(", ")}. The map &amp; photos are the same on each.
-        </p>
-      )}
-      {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
-      <PhotoThumbs photos={loc.photos} onRemove={(id) => void removePhoto(id)} />
-      <div className={s.ownerLocBtns}>
-        {photoCount < MAX_PHOTOS_PER_LOCATION && (
-          <label className={g.linkbtn} data-testid="dispatch-owner-addphoto">
-            + Photo
-            <input type="file" accept="image/*" multiple hidden disabled={busy} onChange={(e) => { void addPhotos(e.target.files); e.target.value = ""; }} />
-          </label>
-        )}
-        <button type="button" className={g.linkbtn} disabled={busy} onClick={() => setEditing(true)} data-testid="dispatch-edit-loc">
-          Edit
-        </button>
-        <button type="button" className={g.linkbtn} disabled={busy} onClick={() => setPlanOpen(true)} data-testid="dispatch-plan-open">
-          🗺 Plow plan{(loc.plan_types?.length ?? 0) > 0 ? ` (${loc.plan_types!.length})` : ""}
-        </button>
-        {loc.status !== "todo" && (
-          <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void reset()}>
-            Reset
-          </button>
-        )}
-        {moveTargets.length > 0 && (
-          <select
-            className={s.moveSel}
-            value=""
-            disabled={busy}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (v) void moveTo(v);
-              e.target.value = "";
-            }}
-            aria-label={`Move ${loc.name} to another route`}
-            data-testid="dispatch-move-loc"
-          >
-            <option value="">Move to…</option>
-            {moveTargets.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        )}
-        <button type="button" className={g.linkbtn} disabled={busy} onClick={() => void remove()} data-testid="dispatch-del-loc">
-          {siblings.length > 0 ? "Remove here" : "Remove"}
-        </button>
-      </div>
-      {editing && <EditLocationModal loc={loc} onPatch={onPatch} say={say} onClose={() => setEditing(false)} />}
-      {planOpen && <PlowPlanModal loc={loc} canEdit dayType={dayType} here={here} say={say} onClose={() => setPlanOpen(false)} onSaved={onPlanSaved} onDeleted={onPlanDeleted} />}
-    </div>
-  );
-}
-
-/** A spot's details in a focused window: rename, fix the address (re-pins the map), edit notes. */
 /**
  * One aerial map with every spot and its plow plan for the current storm type — the master overview.
  * Read-only: it draws from the board that's already loaded, so no extra fetch. Strokes use the same
@@ -2390,7 +1641,7 @@ function MasterMapModal({ board, here, onClose }: { board: Board; here: Here; on
 const BOZEMAN = { lat: 45.679, lng: -111.038 };
 
 /** A small aerial map with a draggable marker — tap or drag to set a spot's pin. */
-function AerialPinMap({ value, onChange }: { value: { lat: number; lng: number } | null; onChange: (ll: { lat: number; lng: number }) => void }) {
+export function AerialPinMap({ value, onChange }: { value: { lat: number; lng: number } | null; onChange: (ll: { lat: number; lng: number }) => void }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<{ remove: () => void } | null>(null);
   useEffect(() => {
@@ -2426,156 +1677,4 @@ function AerialPinMap({ value, onChange }: { value: { lat: number; lng: number }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return <div ref={boxRef} className={s.pinMap} data-testid="dispatch-spot-pinmap" />;
-}
-
-function EditLocationModal({ loc, onPatch, say, onClose }: { loc: DispatchLocation; onPatch: (l: DispatchLocation) => void; say: (m: string) => void; onClose: () => void }) {
-  const [name, setName] = useState(loc.name);
-  const [pinTouched, setPinTouched] = useState(false);
-  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true, unsaved: pinTouched });
-  const [address, setAddress] = useState(loc.address ?? "");
-  const [notes, setNotes] = useState(loc.notes ?? "");
-  const [pin, setPin] = useState<{ lat: number; lng: number } | null>(loc.lat !== null && loc.lng !== null ? { lat: loc.lat, lng: loc.lng } : null);
-  const [mapOpen, setMapOpen] = useState(false);
-  const [geoBusy, setGeoBusy] = useState(false);
-  const [geoMsg, setGeoMsg] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") dismiss();
-    };
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [dismiss]);
-
-  async function findOnMap() {
-    if (!address.trim()) return;
-    setGeoBusy(true);
-    setGeoMsg("");
-    try {
-      const hit = await geocodeAddress(address);
-      setPin(hit);
-      if (hit) setPinTouched(true);
-      setGeoMsg(hit ? "Pin updated from address ✓ — fine-tune it on the map below if needed." : "Couldn't place that address — it'll still be saved as text.");
-    } finally {
-      setGeoBusy(false);
-    }
-  }
-
-  async function save() {
-    if (!name.trim()) return;
-    setSaving(true);
-    try {
-      const addr = address.trim();
-      const body: Record<string, unknown> = { name: name.trim(), notes: notes.trim() || null };
-      const addrChanged = addr !== (loc.address ?? "");
-      if (addrChanged) body.address = addr || null;
-      // Figure out the pin to save. If the owner moved it on the map (pinTouched), that wins.
-      let pinNow = pin;
-      if (addrChanged && addr && !pinTouched) {
-        try {
-          pinNow = (await geocodeAddress(addr)) ?? pinNow;
-        } catch {
-          /* geocode is best-effort */
-        }
-      }
-      if (addrChanged || pinTouched) {
-        const keepPin = addrChanged ? !!addr : true; // clearing the address drops the pin
-        body.lat = keepPin ? pinNow?.lat ?? null : null;
-        body.lng = keepPin ? pinNow?.lng ?? null : null;
-      }
-      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      onPatch({ ...location, photos: loc.photos });
-      close();
-      say("Spot updated.");
-    } catch (e) {
-      say(errMsg(e));
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div ref={back} className={s.modal} role="dialog" aria-modal="true" aria-label={`Edit ${loc.name}`} onClick={dismiss} data-testid="dispatch-edit-modal">
-      <div ref={panel} className={s.modalCard} onClick={(e) => e.stopPropagation()}>
-        <div className={s.modalHead}>
-          <h4>Edit spot</h4>
-          <button type="button" className={s.modalClose} onClick={dismiss} aria-label="Close" data-testid="dispatch-edit-close">
-            ×
-          </button>
-        </div>
-
-        <label className={g.lbl} htmlFor={`edit-name-${loc.id}`}>
-          Name on this route
-        </label>
-        <input id={`edit-name-${loc.id}`} type="text" maxLength={160} value={name} onChange={(e) => setName(e.target.value)} />
-
-        <label className={g.lbl} htmlFor={`edit-addr-${loc.id}`}>
-          Address <span className={s.sharedTag}>shared across routes</span>
-        </label>
-        <div className={s.addrRow}>
-          <input
-            id={`edit-addr-${loc.id}`}
-            type="text"
-            maxLength={200}
-            value={address}
-            onChange={(e) => {
-              setAddress(e.target.value);
-              setGeoMsg("");
-            }}
-            placeholder="123 N Rouse Ave, Bozeman MT"
-          />
-          <button type="button" className={`${g.btn} ${g.sec}`} disabled={geoBusy || !address.trim()} onClick={() => void findOnMap()} data-testid="dispatch-edit-geocode">
-            {geoBusy ? "Finding…" : "Find on map"}
-          </button>
-        </div>
-        {geoMsg && <p className={s.pinLine}>{geoMsg}</p>}
-
-        <button type="button" className={`${g.btn} ${g.sec}`} onClick={() => setMapOpen((v) => !v)} data-testid="dispatch-edit-adjustpin">
-          {mapOpen ? "Hide map" : pin ? "Adjust pin on map" : "Set pin on map"}
-        </button>
-        {mapOpen && (
-          <>
-            <p className={s.pinLine}>Tap the map to drop the pin, or drag it. The aerial view makes it easy to land on the right driveway or lot.</p>
-            <AerialPinMap
-              value={pin}
-              onChange={(ll) => {
-                setPin(ll);
-                setPinTouched(true);
-                setGeoMsg("Pin set from the map ✓");
-              }}
-            />
-            {pin && (
-              <p className={s.pinLine}>
-                Pin: {pin.lat.toFixed(5)}, {pin.lng.toFixed(5)}
-              </p>
-            )}
-          </>
-        )}
-
-        <label className={g.lbl} htmlFor={`edit-notes-${loc.id}`}>
-          Notes
-        </label>
-        <textarea id={`edit-notes-${loc.id}`} rows={3} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Plow the driveway, not the alley. Gate code 0107." />
-
-        <div className={s.actions}>
-          <button type="button" className={g.btn} disabled={saving || !name.trim()} onClick={() => void save()} data-testid="dispatch-edit-save">
-            {saving ? "Saving…" : "Save changes"}
-          </button>
-          <button type="button" className={`${g.btn} ${g.sec}`} disabled={saving} onClick={dismiss}>
-            Cancel
-          </button>
-        </div>
-        <p className={s.pinLine}>Photos are managed from the spot itself, below.</p>
-      </div>
-    </div>
-  );
 }
