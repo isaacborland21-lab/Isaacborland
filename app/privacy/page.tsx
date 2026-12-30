@@ -12,7 +12,12 @@ export const metadata = { title: "Crew · Privacy policy" };
 
 export default function PrivacyPage() {
   return (
-    <main style={{ maxWidth: 720, margin: "0 auto", padding: "48px 22px 64px", position: "relative", zIndex: 1 }}>
+    <main style={{ maxWidth: 720, margin: "0 auto", padding: "calc(24px + env(safe-area-inset-top)) 22px 64px", position: "relative", zIndex: 1 }}>
+      <p style={{ margin: "0 0 20px" }}>
+        <a href="/crew" style={{ display: "inline-block", padding: "10px 0", fontFamily: mono, fontSize: 14, color: "var(--accent)" }}>
+          ← Crew app
+        </a>
+      </p>
       <h1 style={{ fontFamily: mono, fontSize: 24, margin: "0 0 6px" }}>Crew app privacy policy</h1>
       <p style={{ ...p, color: "var(--text-dim)", fontSize: 13 }}>Last updated {UPDATED}</p>
 
