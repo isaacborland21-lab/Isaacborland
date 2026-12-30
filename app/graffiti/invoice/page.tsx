@@ -249,7 +249,12 @@ export default function InvoicePage() {
     return (
       <div className={styles.page}>
         <div className={styles.bar}>
-          <div className={styles.panel}>Loading…</div>
+          <div className={styles.panel}>
+            Loading…{" "}
+            <a className={`${styles.btn} ${styles.sec}`} href="/?tab=graffiti">
+              ← Back to tracker
+            </a>
+          </div>
         </div>
       </div>
     );
