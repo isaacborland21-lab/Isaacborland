@@ -280,7 +280,7 @@ function GroceryPanel({ plan, recipes, onClose }: { plan: MealPlanData; recipes:
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000); // the installed app reads it a moment later
   }
 
   return (

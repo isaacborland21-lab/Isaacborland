@@ -1,0 +1,79 @@
+/* Sits over the sheet's own 18px / 16px padding and stays put while the sheet scrolls. */
+.top {
+  position: sticky;
+  top: -18px;
+  z-index: 1001; /* above Leaflet's own buttons */
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 52px;
+  margin: -18px -16px 0;
+  padding: 0 8px;
+  background: var(--surface);
+}
+
+.grab {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 40px;
+  height: 5px;
+  margin-left: -20px;
+  border-radius: 999px;
+  background: var(--text-dim);
+  opacity: 0.55;
+}
+
+.x {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+  font-size: 28px;
+  line-height: 1;
+  padding: 0 0 3px;
+  cursor: pointer;
+}
+.x:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* in-app "your file is ready" bar */
+.file {
+  position: fixed;
+  z-index: 2500;
+  left: 12px;
+  right: 12px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  max-width: 520px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--surface-border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  font-size: 14px;
+}
+.file span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.share {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
