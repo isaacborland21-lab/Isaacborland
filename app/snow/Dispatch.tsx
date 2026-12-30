@@ -1903,24 +1903,8 @@ function OwnerBoard({
     }
   }
 
-  const crewLoad = useMemo(() => {
-    const byId = new Map<string, Progress>();
-    for (const c of board.crew) byId.set(c.id, progressOf(board.locations.filter((l) => l.assigned_to === c.id)));
-    return board.crew.map((c) => ({ crew: c, prog: byId.get(c.id)! })).filter((x) => x.prog.total > 0);
-  }, [board]);
-
   return (
     <div data-testid="dispatch-owner">
-      {crewLoad.length > 0 && (
-        <div className={s.crewLoad} data-testid="dispatch-load">
-          {crewLoad.map(({ crew, prog }) => (
-            <span key={crew.id} className={s.crewPill}>
-              {crew.name}: {prog.done}/{prog.total}
-            </span>
-          ))}
-        </div>
-      )}
-
       {sortByPosition(board.routes).map((route) => (
         <RouteCard key={route.id} route={route} board={board} here={here} now={now} onReload={onReload} onPatch={onPatch} say={say} />
       ))}
@@ -2131,23 +2115,6 @@ function OwnerLocationRow({
     onPatch({ ...loc, plan_types: types, plan: t === dayType ? null : loc.plan });
   }
 
-  async function assign(crewId: string) {
-    setBusy(true);
-    try {
-      const c = board.crew.find((x) => x.id === crewId) ?? null;
-      const { location } = await apiJson<{ location: DispatchLocation }>(`/api/snow/dispatch/locations/${loc.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assigned_to: crewId || null, assigned_name: c?.name ?? null }),
-      });
-      onPatch(location);
-    } catch (e) {
-      say(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function reset() {
     setBusy(true);
     try {
@@ -2260,14 +2227,6 @@ function OwnerLocationRow({
       {loc.notes && <p className={s.locNotes}>{loc.notes}</p>}
       <PhotoThumbs photos={loc.photos} onRemove={(id) => void removePhoto(id)} />
       <div className={s.ownerLocBtns}>
-        <select aria-label={`Assign ${loc.name}`} disabled={busy} value={loc.assigned_to ?? ""} onChange={(e) => void assign(e.target.value)} data-testid="dispatch-assign-one">
-          <option value="">Unassigned</option>
-          {board.crew.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
         {photoCount < MAX_PHOTOS_PER_LOCATION && (
           <label className={g.linkbtn} data-testid="dispatch-owner-addphoto">
             + Photo

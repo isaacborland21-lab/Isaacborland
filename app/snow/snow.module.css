@@ -413,8 +413,6 @@
 .stProg { color: #e3a73a; border-color: color-mix(in srgb, #e3a73a 50%, transparent); background: color-mix(in srgb, #e3a73a 12%, transparent); }
 .stDone { color: #3fb06a; border-color: color-mix(in srgb, #3fb06a 50%, transparent); background: color-mix(in srgb, #3fb06a 12%, transparent); }
 
-.crewLoad { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
-.crewPill { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--surface-border); font-variant-numeric: tabular-nums; }
 
 .routeCardHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .routeCardName { background: none; border: 0; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; min-width: 0; }
@@ -661,14 +659,12 @@
 /* chips / pills on glass */
 .snowSkin .gps,
 .snowSkin .chip,
-.snowSkin .crewPill,
 .snowSkin .dayStatic,
 .snowSkin .timeChip {
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
 }
 .snowSkin .gps { background: var(--glass); border: 1px solid var(--glass-bd); }
-.snowSkin .crewPill { background: var(--glass); }
 
 /* recolor the old hard-coded cornflower-blue tints to the ice accent */
 .snowSkin .routeOptOn,
