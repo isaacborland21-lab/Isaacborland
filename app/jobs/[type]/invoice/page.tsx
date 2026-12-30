@@ -215,7 +215,12 @@ export default function JobInvoicePage() {
     return (
       <div className={styles.page}>
         <div className={styles.bar}>
-          <div className={styles.panel}>Loading…</div>
+          <div className={styles.panel}>
+            Loading…{" "}
+            <a className={`${styles.btn} ${styles.sec}`} href={backHref}>
+              ← Back
+            </a>
+          </div>
         </div>
       </div>
     );
