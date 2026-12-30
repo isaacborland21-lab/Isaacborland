@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSwipeClose } from "../swipeClose";
 import s from "./snowboard.module.css";
 import CalendarCheck from "./CalendarCheck";
 import {
@@ -195,7 +196,18 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
     }
   }
 
-  const sheetRec = sheet ? recFor(sheet.crewId, sheet.day.key) : null;
+  const lastSheet = useRef<SheetState>(null);
+  if (sheet) lastSheet.current = sheet;
+  const shown = sheet ?? lastSheet.current; // keeps its contents while it slides away
+  const { back, panel, dismiss } = useSwipeClose(() => setSheet(null), { open: !!sheet, ownSlide: true });
+  useEffect(() => {
+    if (!sheet) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sheet, dismiss]);
+
+  const sheetRec = shown ? recFor(shown.crewId, shown.day.key) : null;
   const canSet = data?.canSet !== false;
 
   return (
@@ -346,15 +358,15 @@ export default function SnowBoard({ active = true }: { active?: boolean }) {
       </p>
 
       {/* ---------- detail sheet ---------- */}
-      <div className={`${s.sheetBg} ${sheet ? s.sheetBgShow : ""}`} onClick={() => setSheet(null)} />
-      <div className={`${s.sheet} ${sheet ? s.sheetShow : ""}`} role="dialog" aria-modal="true" aria-hidden={!sheet}>
-        <button className={s.closex} aria-label="Close" onClick={() => setSheet(null)}>
+      <div ref={back} className={`${s.sheetBg} ${sheet ? s.sheetBgShow : ""}`} onClick={dismiss} />
+      <div ref={panel} className={`${s.sheet} ${sheet ? s.sheetShow : ""}`} role="dialog" aria-modal="true" aria-hidden={!sheet}>
+        <button className={s.closex} aria-label="Close" onClick={dismiss}>
           &times;
         </button>
-        {sheet && sheetRec ? (
+        {shown && sheetRec ? (
           <>
-            <h3 className={s.sheetName}>{sheet.name}</h3>
-            <div className={s.sheetWhen}>{sheet.day.long}</div>
+            <h3 className={s.sheetName}>{shown.name}</h3>
+            <div className={s.sheetWhen}>{shown.day.long}</div>
 
             {/* ---- set a status by hand ---- */}
             {canSet ? (
