@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AliveBackground from "../AliveBackground";
+import { SheetTop, useSwipeClose } from "../swipeClose";
 import styles from "./dashboard.module.css";
 
 // ============================================================
@@ -772,6 +773,7 @@ function WeatherPanel({ wx, failed, place }: { wx: Weather | null; failed: boole
 }
 
 function CalendarSettings({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true });
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -812,7 +814,7 @@ function CalendarSettings({ onClose, onSaved }: { onClose: () => void; onSaved: 
       }
       setSaved(true);
       onSaved();
-      window.setTimeout(onClose, 700);
+      window.setTimeout(close, 700);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -821,8 +823,9 @@ function CalendarSettings({ onClose, onSaved }: { onClose: () => void; onSaved: 
   }
 
   return (
-    <div className={styles.settingsOverlay}>
-      <div className={styles.settingsPanel}>
+    <div ref={back} className={styles.settingsOverlay} onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
+      <div ref={panel} className={styles.settingsPanel} role="dialog" aria-modal="true" aria-label="Settings">
+        <SheetTop onClose={dismiss} />
         <p className={styles.eyebrow}>Your calendar</p>
         <p className={styles.muted}>
           Paste your iCloud &quot;Public Calendar&quot; link (webcal:// or https://). This is saved on your account
@@ -845,7 +848,7 @@ function CalendarSettings({ onClose, onSaved }: { onClose: () => void; onSaved: 
               <button className={styles.toolBtn} disabled={saving} onClick={save}>
                 {saving ? "Saving…" : saved ? "Saved" : "Save"}
               </button>
-              <button className={styles.toolBtn} onClick={onClose}>
+              <button className={styles.toolBtn} onClick={dismiss}>
                 Close
               </button>
             </div>
@@ -857,6 +860,7 @@ function CalendarSettings({ onClose, onSaved }: { onClose: () => void; onSaved: 
 }
 
 function RemindersSettings({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true });
   const [appleId, setAppleId] = useState("");
   const [password, setPassword] = useState("");
   const [hasPassword, setHasPassword] = useState(false);
@@ -903,7 +907,7 @@ function RemindersSettings({ onClose, onSaved }: { onClose: () => void; onSaved:
       if (password) setHasPassword(true);
       setPassword("");
       onSaved();
-      window.setTimeout(onClose, 700);
+      window.setTimeout(close, 700);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -933,8 +937,9 @@ function RemindersSettings({ onClose, onSaved }: { onClose: () => void; onSaved:
   }
 
   return (
-    <div className={styles.settingsOverlay}>
-      <div className={styles.settingsPanel}>
+    <div ref={back} className={styles.settingsOverlay} onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
+      <div ref={panel} className={styles.settingsPanel} role="dialog" aria-modal="true" aria-label="Settings">
+        <SheetTop onClose={dismiss} />
         <p className={styles.eyebrow}>Your reminders</p>
         <p className={styles.muted}>
           Apple doesn&apos;t offer a public link for Reminders the way it does for Calendar, so this needs your
@@ -970,7 +975,7 @@ function RemindersSettings({ onClose, onSaved }: { onClose: () => void; onSaved:
               <button className={styles.toolBtn} disabled={saving} onClick={save}>
                 {saving ? "Saving…" : saved ? "Saved" : "Save"}
               </button>
-              <button className={styles.toolBtn} onClick={onClose}>
+              <button className={styles.toolBtn} onClick={dismiss}>
                 Close
               </button>
               {(appleId || hasPassword) && (
