@@ -3,7 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
 import { ROUTE_ID_RE } from "@/lib/snow";
 import { cleanRouteName } from "@/lib/snowDispatch";
-import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, loadPlaces, loadPlanTypes, loadPlans, loadRouteAssignees, loadSnowType, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
+import { LOC_COLS, ROUTE_COLS, dbError, loadCrew, loadLocationPhotos, loadPlaces, loadPlanTypes, loadPlans, loadRouteAssignees, loadSnowType, loadTimes, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -15,9 +15,10 @@ export async function GET() {
   if (isResponse(who)) return who;
   const db = getSupabaseAdmin();
 
-  const [routesRes, locsRes] = await Promise.all([
+  const [routesRes, locsRes, times] = await Promise.all([
     db.from("snow_dispatch_routes").select(ROUTE_COLS).order("position", { ascending: true }).order("id", { ascending: true }),
     db.from("snow_dispatch_locations").select(LOC_COLS).order("position", { ascending: true }).order("id", { ascending: true }),
+    loadTimes(db),
   ]);
   if (routesRes.error) return dbError(routesRes.error.message);
   if (locsRes.error) return dbError(locsRes.error.message);
@@ -27,7 +28,7 @@ export async function GET() {
 
   // A route is assigned to a group of people; attach each route's people.
   const assigneesByRoute = await loadRouteAssignees(db, baseRoutes.map((r) => r.id));
-  const allRoutes = baseRoutes.map((r) => ({ ...r, assignees: assigneesByRoute.get(r.id) ?? [] }));
+  const allRoutes = baseRoutes.map((r) => ({ ...r, start_time: times.route.get(r.id) ?? null, assignees: assigneesByRoute.get(r.id) ?? [] }));
   const myRoutes = new Set<number>();
   for (const [rid, people] of assigneesByRoute) if (people.some((p) => p.user_id === who.userId)) myRoutes.add(rid);
 
@@ -44,7 +45,7 @@ export async function GET() {
   const [places, photos, plans, planTypes] = await Promise.all([loadPlaces(db, placeIds), loadLocationPhotos(db, placeIds), loadPlans(db, placeIds, snowType), loadPlanTypes(db, placeIds)]);
   const toLoc = (r: Record<string, unknown>) => {
     const pid = Number(r.place_id);
-    return toLocation(withPlace(r, places), who.userId, photos.get(pid) ?? [], plans.get(pid) ?? null, planTypes.get(pid) ?? []);
+    return { ...toLocation(withPlace(r, places), who.userId, photos.get(pid) ?? [], plans.get(pid) ?? null, planTypes.get(pid) ?? []), by_time: times.spot.get(Number(r.id)) ?? null };
   };
 
   if (who.manage) {
