@@ -190,7 +190,7 @@ export function computeJobCreate(fields: Fields, nowMs: number, canBill: boolean
   let duration: number | null = null;
   if (mode === "start") {
     status = "in_progress";
-    started = iso(photoTime(fields.photo_at, nowMs));
+    started = iso(photoTime(fields.photo_at, nowMs, fields.offline === "1"));
   } else if (mode === "done") {
     status = "done";
     finished = done = iso(nowMs);
@@ -308,7 +308,7 @@ export function computeJobUpdate(
     if (!isJobStatus(status)) return { ok: false, error: "Bad status" };
     patch.status = status;
     if (status === "in_progress") {
-      if (row.started_at === null) patch.started_at = iso(photoTime(fields.photo_at, nowMs));
+      if (row.started_at === null) patch.started_at = iso(photoTime(fields.photo_at, nowMs, fields.offline === "1"));
       if (row.status === "done") {
         // Reopening a finished job (often a mis-tap) keeps its finish time and minutes, so tapping
         // "Done" again puts it back exactly as it was. Only a new after photo re-times it.
@@ -325,7 +325,7 @@ export function computeJobUpdate(
         // back to Done after a reopen, with no new after photo: restore the original finish (and keep its minutes)
         patch.done_at = row.finished_at;
       } else {
-        let finishMs = photoTime(fields.photo_at, nowMs);
+        let finishMs = photoTime(fields.photo_at, nowMs, fields.offline === "1");
         if (row.started_at !== null) {
           const startMs = Date.parse(row.started_at);
           if (!Number.isNaN(startMs)) finishMs = Math.max(finishMs, startMs);

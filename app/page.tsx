@@ -15,6 +15,7 @@ import { readUrl, writeUrl } from "@/lib/urlState";
 import { MergeCounts, MergeRecord, describeCounts } from "@/lib/accountMerge";
 import { APPROVE_ROLES, ROLES, ROLE_LABEL, Role, applyRole, isRole, isWaitingForAccess, roleOf } from "@/lib/roles";
 import AliveBackground from "./AliveBackground";
+import CrewAlert from "./CrewAlert";
 import { PointerEffects, TabInk } from "./motion";
 import { DEFAULT_PLAN } from "./foodDefaults";
 
@@ -957,6 +958,10 @@ function AdminTab({
           </div>
         );
       })()}
+
+      <div style={{ borderTop: "1px solid var(--surface-border)", paddingTop: 16, marginBottom: 20 }}>
+        <CrewAlert />
+      </div>
 
       <AccountMerger users={users} onChanged={reloadUsers} />
 

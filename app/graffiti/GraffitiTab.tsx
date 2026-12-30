@@ -43,6 +43,8 @@ import PatrolBar from "./PatrolBar";
 import { Count, TabInk } from "../motion";
 import { PATROL_ENABLED, crewColor } from "@/lib/patrol";
 import { readPhotoMeta } from "@/lib/exif";
+import { isNoConnection, onSynced, overlay, pendingOps, queue, syncNow, tempId } from "@/lib/outbox";
+import OfflineBar from "../OfflineBar";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -145,7 +147,7 @@ export default function GraffitiTab({ isOwner, canInvoice = isOwner }: { isOwner
     async (quiet = false) => {
       try {
         const data = await apiJson<{ incidents: Incident[]; truncated: boolean }>("/api/graffiti/incidents");
-        setIncidents(data.incidents);
+        setIncidents(overlay(data.incidents, await pendingOps("graffiti")));
         setTruncated(data.truncated);
         const known = knownIds.current;
         knownIds.current = new Set(data.incidents.map((i) => i.id));
@@ -182,6 +184,9 @@ export default function GraffitiTab({ isOwner, canInvoice = isOwner }: { isOwner
       window.removeEventListener("online", refresh);
     };
   }, [load]);
+
+  // queued saves reached the server: reload so the real records replace the phone's copies
+  useEffect(() => onSynced((k) => k === "graffiti" && void load(true)), [load]);
 
   const upsert = useCallback((inc: Incident) => {
     setIncidents((prev) => (prev.some((x) => x.id === inc.id) ? prev.map((x) => (x.id === inc.id ? inc : x)) : [inc, ...prev]));
@@ -238,6 +243,7 @@ export default function GraffitiTab({ isOwner, canInvoice = isOwner }: { isOwner
         )}
       </div>
 
+      <OfflineBar />
       {PATROL_ENABLED && <PatrolBar />}
 
       <div className={styles.stats}>
@@ -328,6 +334,7 @@ export default function GraffitiTab({ isOwner, canInvoice = isOwner }: { isOwner
                 <div>
                   <span className={`${styles.badge} ${BADGE[i.status]}`}>{STATUS_LABEL[i.status]}</span>
                   {i.urgent && i.status !== "removed" && <span className={`${styles.badge} ${styles.bUrgent}`}>Urgent</span>}
+                  {i.id < 0 && <span className={styles.badge} data-testid="on-phone-badge">On phone · uploads with signal</span>}
                   <div className={styles.cardTitle}>{i.address || `${i.lat.toFixed(4)}, ${i.lng.toFixed(4)}`}</div>
                   <div className={styles.cardMeta}>
                     {`${typeName(i.gtype, i.gtype_other)} · ${fmtDate(i.reported_at)}` +
@@ -1254,10 +1261,10 @@ function AddForm({ active, toast, onCreated }: { active: boolean; toast: Toast; 
     if (submitting.current || !p || !pk) return;
     submitting.current = true;
     setBusy(true);
+    const fd = new FormData();
     try {
       // let the street name land first (but never wait more than 8 seconds)
       await Promise.race([lookupRef.current, new Promise((r) => window.setTimeout(r, 8000))]);
-      const fd = new FormData();
       fd.set("mode", "start");
       fd.set("lat", String(pk.lat));
       fd.set("lng", String(pk.lng));
@@ -1276,6 +1283,20 @@ function AddForm({ active, toast, onCreated }: { active: boolean; toast: Toast; 
       onCreated(incident);
       toast("Timer started at the photo time");
     } catch (e) {
+      if (isNoConnection(e) && fd.has("photo")) {
+        // no signal: keep it on the phone with the timer running from the photo; it uploads by itself later
+        try {
+          const id = tempId();
+          const preview = offlineIncident(id, "start", pk, latest.current, p.at);
+          await queue({ kind: "graffiti", url: "/api/graffiti/incidents", method: "POST", fd, targetId: id, createsTemp: id, preview, label: `Graffiti start · ${preview.address || "new tag"}` });
+          resetForm();
+          onCreated(preview);
+          toast("No signal. Saved on this phone with the timer running. It uploads when you get signal.");
+          return;
+        } catch {
+          /* phone storage unavailable: fall through to the normal message */
+        }
+      }
       toast(`Not saved: ${errMsg(e)} Take the photo again to retry (the start time is kept).`);
     } finally {
       submitting.current = false;
@@ -1304,9 +1325,9 @@ function AddForm({ active, toast, onCreated }: { active: boolean; toast: Toast; 
       if (missing.length > 0) return toast(`A finished job needs ${missing.join(", ")}.`);
     }
     setSaving(true);
+    const reporting = intent === "report";
+    const fd = new FormData();
     try {
-      const reporting = intent === "report";
-      const fd = new FormData();
       fd.set("mode", reporting ? "report" : "done");
       fd.set("on_date", day);
       fd.set("lat", String(pk.lat));
@@ -1344,6 +1365,7 @@ function AddForm({ active, toast, onCreated }: { active: boolean; toast: Toast; 
       }
       resetForm();
       onCreated({ ...incident, photos });
+      void syncNow();
       toast(
         reporting
           ? missed > 0
@@ -1352,6 +1374,24 @@ function AddForm({ active, toast, onCreated }: { active: boolean; toast: Toast; 
           : "Saved",
       );
     } catch (e) {
+      if (isNoConnection(e) && fd.has("mode")) {
+        try {
+          const id = tempId();
+          const preview = offlineIncident(id, reporting ? "report" : "done", pk, { address: latest.current.address, gtype, gtypeOther, description, surface, chemical }, Date.now(), Number(minutes) || null);
+          await queue({ kind: "graffiti", url: "/api/graffiti/incidents", method: "POST", fd, targetId: id, createsTemp: id, preview, label: `Graffiti ${reporting ? "report" : "job"} · ${preview.address || "new tag"}` });
+          for (const f of reporting ? reportFiles.slice(1) : []) {
+            const up = new FormData();
+            up.set("photo", await shrinkPhoto(f), "photo.jpg");
+            await queue({ kind: "graffiti", url: `/api/graffiti/incidents/${id}/photos`, method: "POST", fd: up, targetId: id, label: "Extra photo" });
+          }
+          resetForm();
+          onCreated(preview);
+          toast("No signal. Saved on this phone. It uploads when you get signal.");
+          return;
+        } catch {
+          /* phone storage unavailable: show the normal error */
+        }
+      }
       toast(errMsg(e));
     } finally {
       setSaving(false);
@@ -1715,6 +1755,7 @@ function MorePhotos({
 
   async function add(files: File[]) {
     if (files.length === 0 || progress) return;
+    if (inc.id < 0) return toast("This tag is still waiting to upload. Add photos once it has signal.");
     const take = files.slice(0, Math.max(0, room));
     if (take.length === 0) return toast(`This tag already has ${MAX_EXTRA_PHOTOS} extra photos (the most it can hold).`);
     let added = 0;
@@ -1891,6 +1932,8 @@ function IncidentSheet({
 
   async function save(extra: Record<string, string> = {}, photo?: File, message = "Updated") {
     if (busy) return;
+    const canQueue = Object.keys(extra).every((k) => k === "act" || k === "photo_at" || k === "photo_kind");
+    if (inc.id < 0 && !canQueue) return toast("This tag is still waiting to upload. Do that once it has signal.");
     if (cbOn && !cbKind) {
       setShowErr(true);
       return toast("Pick SSR or Bare Brick for the chemical bill back, or turn it off.");
@@ -1909,7 +1952,17 @@ function IncidentSheet({
       fd.set("duration_min", mins);
       for (const [k, v] of Object.entries(extra)) fd.set(k, v);
       if (photo) fd.set("photo", await shrinkPhoto(photo), "photo.jpg");
-      const { incident } = await apiJson<{ incident: Incident }>(`/api/graffiti/incidents/${inc.id}`, { method: "PATCH", body: fd });
+      let incident: Incident;
+      try {
+        if (inc.id < 0) throw Object.assign(new Error("not uploaded yet"), { name: "NoConnection" });
+        incident = (await apiJson<{ incident: Incident }>(`/api/graffiti/incidents/${inc.id}`, { method: "PATCH", body: fd })).incident;
+      } catch (e) {
+        if (!(canQueue && isNoConnection(e))) throw e;
+        // no signal (or the tag itself is still on the phone): keep the save and show it as done
+        incident = offlineEdit(inc, extra, { address: addr, gtype, gtype_other: gtypeOther, surface, chemical, notes, mins });
+        await queue({ kind: "graffiti", url: `/api/graffiti/incidents/${inc.id}`, method: "PATCH", fd, targetId: inc.id, preview: incident, label: `Graffiti ${extra.act ?? "edit"} · ${incident.address || "tag"}` });
+        message = `${message}. Saved on this phone; it uploads when you get signal.`;
+      }
       onSaved(incident);
       toast(message);
       onClose();
@@ -1921,6 +1974,7 @@ function IncidentSheet({
   }
 
   async function remove() {
+    if (inc.id < 0) return toast("This tag is still waiting to upload. Delete it once it has signal.");
     if (!window.confirm("Delete this tag? It disappears from the tracker, the map and the invoice. Isaac can bring it back if it was a mistake.")) return;
     setBusy(true);
     try {
@@ -2190,4 +2244,79 @@ function IncidentSheet({
       </div>
     </div>
   );
+}
+
+// ---------- Offline copies (what the phone shows until the real record uploads) ----------
+
+type OfflineFields = { address: string; gtype: string; gtypeOther: string; description: string; surface: string; chemical: string };
+
+function offlineIncident(
+  id: number,
+  mode: "start" | "report" | "done",
+  pk: { lat: number; lng: number },
+  f: OfflineFields,
+  atMs: number,
+  minutes: number | null = null,
+): Incident {
+  const at = new Date(atMs).toISOString();
+  return {
+    id,
+    status: mode === "start" ? "in_progress" : mode === "done" ? "removed" : "reported",
+    lat: pk.lat,
+    lng: pk.lng,
+    address: f.address || null,
+    gtype: f.gtype as Incident["gtype"],
+    gtype_other: f.gtypeOther || null,
+    description: f.description || null,
+    notes: null,
+    before_photo: null,
+    after_photo: null,
+    reported_at: at,
+    scheduled_for: null,
+    started_at: mode === "start" ? at : null,
+    finished_at: mode === "done" ? at : null,
+    removed_at: mode === "done" ? at : null,
+    duration_min: mode === "done" ? minutes : null,
+    report_photo: null,
+    reported_by_name: null,
+    urgent: false,
+    claimed_by_name: null,
+    claimed_by_me: mode === "start",
+    mine: true,
+    surface: f.surface || null,
+    chemical: f.chemical || null,
+    removed_by_name: null,
+    photos: [],
+  };
+}
+
+function offlineEdit(
+  inc: Incident,
+  extra: Record<string, string>,
+  f: { address: string; gtype: string; gtype_other: string; surface: string; chemical: string; notes: string; mins: string },
+): Incident {
+  const next: Incident = {
+    ...inc,
+    address: f.address || null,
+    gtype: f.gtype as Incident["gtype"],
+    gtype_other: f.gtype_other || null,
+    surface: f.surface || null,
+    chemical: f.chemical || null,
+    notes: f.notes || null,
+    duration_min: /^\d+$/.test(f.mins.trim()) ? Number(f.mins.trim()) : inc.duration_min,
+  };
+  const atMs = Number(extra.photo_at) || Date.now();
+  const at = new Date(atMs).toISOString();
+  if (extra.act === "start") return { ...next, status: "in_progress", started_at: inc.started_at ?? at, claimed_by_me: true };
+  if (extra.act === "finish") {
+    const start = inc.started_at ? Date.parse(inc.started_at) : NaN;
+    return {
+      ...next,
+      status: "removed",
+      finished_at: at,
+      removed_at: at,
+      duration_min: Number.isFinite(start) ? Math.max(1, Math.round((atMs - start) / 60_000)) : next.duration_min,
+    };
+  }
+  return next;
 }

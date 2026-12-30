@@ -50,10 +50,20 @@ export async function POST(request: Request, { params }: Ctx) {
   const input = await readInput(request);
   if (isResponse(input)) return input;
 
+  const db = getSupabaseAdmin();
+  // Saved on a phone with no signal and sent later: never make the same job twice (see supabase/offline.sql).
+  const clientKey = /^[A-Za-z0-9-]{8,64}$/.test(input.fields.client_key ?? "") ? input.fields.client_key : null;
+  const already = async () => {
+    if (!clientKey) return null;
+    const { data } = await db.from("jobs").select(JOB_COLS).eq("client_key", clientKey).eq("created_by", who.userId).maybeSingle();
+    return data ? NextResponse.json({ job: toJob(data as unknown as Record<string, unknown>, who) }) : null;
+  };
+  const dup = await already();
+  if (dup) return dup;
+
   const made = computeJobCreate(input.fields, Date.now(), who.canBill);
   if (!made.ok) return fail(made.error, 400);
 
-  const db = getSupabaseAdmin();
   let photoName: string | null = null;
   if (input.photo) {
     const checked = await checkPhoto(input.photo);
@@ -73,11 +83,16 @@ export async function POST(request: Request, { params }: Ctx) {
       created_by_name: who.name,
       // logged as already finished: the person logging it did it
       ...(made.row.status === "done" ? { done_by_name: who.name } : {}),
+      ...(clientKey ? { client_key: clientKey } : {}),
     })
     .select(JOB_COLS)
     .single();
   if (error || !data) {
     await removePhotos(db, [photoName]);
+    if (error?.code === "23505" && clientKey) {
+      const won = await already();
+      if (won) return won;
+    }
     return fail(error?.message ?? "Could not save the job.", 500);
   }
   return NextResponse.json({ job: toJob(data as unknown as Record<string, unknown>, who) }, { status: 201 });

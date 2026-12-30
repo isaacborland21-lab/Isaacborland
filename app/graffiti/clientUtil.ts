@@ -35,7 +35,10 @@ export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(url, init);
   } catch {
-    throw new Error("No connection. Check your signal and try again.");
+    // named so the offline queue (lib/outbox.ts) can tell "no signal" apart from the server saying no
+    const err = new Error("No connection. Check your signal and try again.");
+    err.name = "NoConnection";
+    throw err;
   }
   const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
   // A signed-out session gets bounced to the sign-in page (HTML), not an API error.
