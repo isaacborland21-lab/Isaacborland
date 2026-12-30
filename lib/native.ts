@@ -13,7 +13,7 @@ type Bridge = {
   isNativePlatform?: () => boolean;
   getPlatform?: () => string;
   isPluginAvailable?: (name: string) => boolean;
-  registerPlugin?: (name: string) => unknown;
+  Plugins?: Record<string, unknown>;
 };
 
 function bridge(): Bridge | null {
@@ -21,15 +21,12 @@ function bridge(): Bridge | null {
   return ((window as unknown as { Capacitor?: Bridge }).Capacitor ?? null) as Bridge | null;
 }
 
-// A native plugin is only reachable from the page after registerPlugin() is called for it (the site never
-// imports the plugin packages), and it may be registered only once, so keep each one.
-const plugins = new Map<string, unknown>();
+// The app shell puts its native plugins on window.Capacitor.Plugins before the page loads. (registerPlugin() exists only
+// on sites that bundle @capacitor/core, which this one doesn't.)
 function plugin<T>(name: string): T | null {
   const b = bridge();
-  if (!b?.isNativePlatform?.() || !b.registerPlugin) return null;
-  if (b.isPluginAvailable && !b.isPluginAvailable(name)) return null;
-  if (!plugins.has(name)) plugins.set(name, b.registerPlugin(name));
-  return plugins.get(name) as T;
+  if (!b?.isNativePlatform?.()) return null;
+  return (b.Plugins?.[name] as T | undefined) ?? null;
 }
 
 /** True only inside the installed crew app (not in Safari / Chrome). */
@@ -87,14 +84,20 @@ type BgPlugin = {
       requestPermissions?: boolean;
       stale?: boolean;
       distanceFilter?: number;
+      /** also write every fix to a log on the phone, even while iOS has this page paused */
+      locationLog?: boolean;
     },
     cb: (loc?: BgLocation, err?: { code?: string; message?: string }) => void,
   ) => Promise<unknown>;
   stop: () => Promise<void>;
   openSettings: () => Promise<void>;
+  getLocationLog: (opts: { afterId?: number; limit?: number }) => Promise<{ entries: (BgLocation & { id: number })[] }>;
+  clearLocationLog: (opts?: { upToId?: number }) => Promise<void>;
 };
 
 /** The native background GPS, or null in a browser (or an app build without the plugin). */
 export function backgroundGps(): BgPlugin | null {
-  return plugin<BgPlugin>("BackgroundGeolocation");
+  const p = plugin<BgPlugin>("BackgroundGeolocation");
+  // the shell's own start() returns a plain id, not a promise, so make it one
+  return p && { ...p, start: async (opts, cb) => p.start(opts, cb) };
 }
