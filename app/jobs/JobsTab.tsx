@@ -6,8 +6,12 @@ import styles from "../graffiti/graffiti.module.css";
 import extra from "./jobs.module.css";
 import { Count, TabInk } from "../motion";
 import { PhotoViewer, ViewerPhoto } from "../PhotoViewer";
+import { SheetTop, useSwipeClose } from "../swipeClose";
 import { apiJson, lookupPlace, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg, fmtDate, fmtTime } from "../graffiti/GraffitiTab";
+import { isNoConnection, onSynced, overlay, pendingOps, queue, tempId } from "@/lib/outbox";
+import OfflineBar from "../OfflineBar";
+import WorkOrderPatrol from "./WorkOrderPatrol";
 import { CITIES, CITY_NAMES, City, MAX_MINUTES, autoCity, fmtDur, isCity, money } from "@/lib/graffiti";
 import {
   BILL_MODES,
@@ -182,7 +186,7 @@ export default function JobsTab({ jtype, isOwner }: { jtype: JobType; isOwner: b
     async (quiet = false) => {
       try {
         const data = await apiJson<{ jobs: Job[]; truncated: boolean; canBill: boolean }>(`/api/jobs/${jtype}`);
-        setJobs(data.jobs);
+        setJobs(overlay(data.jobs, (await pendingOps("job")).filter((o) => o.url.startsWith(`/api/jobs/${jtype}`))));
         setTruncated(data.truncated);
         setCanBill(data.canBill === true);
       } catch (e) {
@@ -208,6 +212,9 @@ export default function JobsTab({ jtype, isOwner }: { jtype: JobType; isOwner: b
       window.removeEventListener("online", refresh);
     };
   }, [load]);
+
+  // queued saves reached the server: reload so the real jobs replace the phone's copies
+  useEffect(() => onSynced((k) => k === "job" && void load(true)), [load]);
 
   const upsert = useCallback((job: Job) => {
     setJobs((prev) => (prev.some((x) => x.id === job.id) ? prev.map((x) => (x.id === job.id ? job : x)) : [job, ...prev]));
@@ -247,6 +254,8 @@ export default function JobsTab({ jtype, isOwner }: { jtype: JobType; isOwner: b
         )}
       </div>
 
+      <OfflineBar />
+      {jtype === "workorders" && isOwner && <WorkOrderPatrol />}
       <div className={styles.stats}>
         <div className={`${styles.chip} ${styles.cReported}`}>
           <b><Count value={stats.open} /></b>
@@ -327,6 +336,7 @@ export default function JobsTab({ jtype, isOwner }: { jtype: JobType; isOwner: b
                 )}
                 <div>
                   <span className={`${styles.badge} ${BADGE[j.status]}`}>{JOB_STATUS_LABEL[j.status]}</span>
+                  {j.id < 0 && <span className={styles.badge} data-testid="on-phone-badge">On phone · uploads with signal</span>}
                   <div className={styles.cardTitle}>{(j.wo_number ? `#${j.wo_number} · ` : "") + j.title}</div>
                   <div className={styles.cardMeta}>
                     {`${CITY_NAMES[j.city]} · ${fmtDate(j.done_at || j.started_at || j.created_at)}` + (j.duration_min != null ? ` · ${fmtDur(j.duration_min)}` : "")}
@@ -454,8 +464,8 @@ function AddForm({ jtype, canBill, toast, onCreated }: { jtype: JobType; canBill
   async function create(kind: "start" | "open" | "done", photo?: File, at?: number) {
     if (busy || blockIfLocked()) return;
     setBusy(true);
+    const fd = new FormData();
     try {
-      const fd = new FormData();
       fd.set("mode", kind);
       fd.set("title", title);
       fd.set("wo_number", wo);
@@ -482,6 +492,47 @@ function AddForm({ jtype, canBill, toast, onCreated }: { jtype: JobType; canBill
       onCreated(job);
       toast(kind === "start" ? "Timer started at the photo time" : kind === "done" ? "Saved" : "Logged");
     } catch (e) {
+      if (isNoConnection(e) && fd.has("mode") && city) {
+        try {
+          const id = tempId();
+          const atMs = at ?? Date.now();
+          const iso = new Date(atMs).toISOString();
+          const preview: Job = {
+            id,
+            jtype,
+            status: kind === "start" ? "in_progress" : kind === "done" ? "done" : "open",
+            title,
+            wo_number: wo || null,
+            city,
+            address: address || null,
+            lat: pin?.lat ?? null,
+            lng: pin?.lng ?? null,
+            description: description || null,
+            notes: null,
+            bill_mode: canBill ? mode : "hourly",
+            price_cents: null,
+            materials: [],
+            before_photo: null,
+            after_photo: null,
+            started_at: kind === "start" ? iso : null,
+            finished_at: kind === "done" ? iso : null,
+            done_at: kind === "done" ? iso : null,
+            duration_min: kind === "done" && /^\d+$/.test(minutes.trim()) ? Number(minutes.trim()) : null,
+            created_at: iso,
+            created_by_name: null,
+            done_by_name: null,
+            mine: true,
+          };
+          await queue({ kind: "job", url: `/api/jobs/${jtype}`, method: "POST", fd, targetId: id, createsTemp: id, preview, label: `${title || "Job"} (new)` });
+          writeStore(cityKey, city);
+          resetForm();
+          onCreated(preview);
+          toast("No signal. Saved on this phone. It uploads when you get signal.");
+          return;
+        } catch {
+          /* phone storage unavailable: show the normal error */
+        }
+      }
       toast(`Not saved: ${errMsg(e)}`);
     } finally {
       setBusy(false);
@@ -508,7 +559,6 @@ function AddForm({ jtype, canBill, toast, onCreated }: { jtype: JobType; canBill
         className={showErr && !title.trim() ? extra.blank : undefined}
         onChange={(e) => setTitle(e.target.value)}
       />
-
       <label className={styles.lbl} htmlFor={`jt-wo-${jtype}`}>
         {jtype === "workorders" ? "Work order #" : "Work order # (if there is one)"}
       </label>
@@ -606,6 +656,7 @@ function JobSheet({
   onSaved: (job: Job) => void;
   onDeleted: (id: number) => void;
 }) {
+  const { back, panel, close, dismiss } = useSwipeClose(onClose, { confirmEdits: true });
   const [title, setTitle] = useState(job.title);
   const [wo, setWo] = useState(job.wo_number ?? "");
   const [city, setCity] = useState<City>(job.city);
@@ -628,7 +679,7 @@ function JobSheet({
   };
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
     document.addEventListener("keydown", onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -636,7 +687,7 @@ function JobSheet({
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, [dismiss]);
 
   async function save(extra: Record<string, string> = {}, photo?: File, message = "Updated") {
     if (busy) return;
@@ -656,10 +707,26 @@ function JobSheet({
       }
       for (const [k, v] of Object.entries(extra)) fd.set(k, v);
       if (photo) fd.set("photo", await shrinkPhoto(photo), "photo.jpg");
-      const { job: saved } = await apiJson<{ job: Job }>(`/api/jobs/${jtype}/${job.id}`, { method: "PATCH", body: fd });
+      let saved: Job;
+      try {
+        if (job.id < 0) throw Object.assign(new Error("not uploaded yet"), { name: "NoConnection" });
+        saved = (await apiJson<{ job: Job }>(`/api/jobs/${jtype}/${job.id}`, { method: "PATCH", body: fd })).job;
+      } catch (e) {
+        if (!isNoConnection(e)) throw e;
+        // no signal (or the job itself is still on the phone): keep the save and show it as done
+        const atMs = Number(extra.photo_at) || Date.now();
+        const iso = new Date(atMs).toISOString();
+        const start = job.started_at ? Date.parse(job.started_at) : NaN;
+        saved = { ...job, title, wo_number: wo || null, city, address: addr || null, notes: notes || null, duration_min: /^\d+$/.test(mins.trim()) ? Number(mins.trim()) : job.duration_min };
+        if (extra.act === "start") saved = { ...saved, status: "in_progress", started_at: job.started_at ?? iso };
+        if (extra.act === "finish")
+          saved = { ...saved, status: "done", finished_at: iso, done_at: iso, duration_min: Number.isFinite(start) ? Math.max(1, Math.round((atMs - start) / 60_000)) : saved.duration_min };
+        await queue({ kind: "job", url: `/api/jobs/${jtype}/${job.id}`, method: "PATCH", fd, targetId: job.id, preview: saved, label: `${saved.title || "Job"} (${extra.act ?? "edit"})` });
+        message = `${message}. Saved on this phone; it uploads when you get signal.`;
+      }
       onSaved(saved);
       toast(message);
-      onClose();
+      close();
     } catch (e) {
       toast(errMsg(e));
     } finally {
@@ -668,13 +735,14 @@ function JobSheet({
   }
 
   async function remove() {
+    if (job.id < 0) return toast("This job is still waiting to upload. Delete it once it has signal.");
     if (!window.confirm("Delete this job and its photos? This cannot be undone.")) return;
     setBusy(true);
     try {
       await apiJson<{ ok: true }>(`/api/jobs/${jtype}/${job.id}`, { method: "DELETE" });
       onDeleted(job.id);
       toast("Deleted");
-      onClose();
+      close();
     } catch (e) {
       toast(errMsg(e));
       setBusy(false);
@@ -689,12 +757,14 @@ function JobSheet({
 
   return (
     <div
+      ref={back}
       className={styles.overlay}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) dismiss();
       }}
     >
-      <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Job details">
+      <div ref={panel} className={styles.sheet} role="dialog" aria-modal="true" aria-label="Job details">
+        <SheetTop onClose={dismiss} />
         <span className={`${styles.badge} ${BADGE[job.status]}`}>{JOB_STATUS_LABEL[job.status]}</span>
         <h2>{(job.wo_number ? `#${job.wo_number} · ` : "") + job.title}</h2>
         <div className={styles.small}>{meta}</div>
@@ -838,7 +908,7 @@ function JobSheet({
           <button type="button" className={styles.btn} disabled={busy} data-testid="save-changes" onClick={() => save()}>
             Save changes
           </button>
-          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={onClose}>
+          <button type="button" className={`${styles.btn} ${styles.sec}`} onClick={dismiss}>
             Close
           </button>
         </div>

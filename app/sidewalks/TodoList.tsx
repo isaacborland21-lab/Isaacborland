@@ -170,7 +170,7 @@ function PasteBox({ list, toast }: { list: Todos; toast: Toast }) {
   );
 }
 
-function TodoCard({ todo, list, rows, tz, toast, onStarted }: { todo: SidewalkTodo; list: Todos; rows: Sidewalk[]; tz: string; toast: Toast; onStarted: (r: Sidewalk) => void }) {
+export function TodoCard({ todo, list, rows, tz, toast, onStarted }: { todo: SidewalkTodo; list: Todos; rows: Sidewalk[]; tz: string; toast: Toast; onStarted: (r: Sidewalk) => void }) {
   const [busy, setBusy] = useState(false);
   const before = isOpen(todo) ? sameProperty(todo.address, localDate(new Date().toISOString(), tz), rows)[0] : undefined;
 

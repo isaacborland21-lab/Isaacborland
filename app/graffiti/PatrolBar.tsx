@@ -3,9 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiJson } from "./clientUtil";
 import { KEEP_DAYS, MAX_ACCURACY_M, PatrolPoint, RECORD_EVERY_M, meters } from "@/lib/patrol";
+import { backgroundGps, isNativeApp } from "@/lib/native";
 
 // "Patrolling" switch for crews who drive around looking for graffiti.
-// While it is on, the phone records a point every ~80 m driven and keeps the screen awake (so the browser keeps getting GPS).
+// While it is on, the phone records a point every ~80 m driven.
+// In the crew app (iPhone / Android) it uses the phone's background GPS, so it keeps recording with the screen locked
+// or another app open (Android shows a "Patrolling" notification while it runs). In a browser it keeps the screen awake instead.
 // Nothing is recorded while it is off. Points are queued on the phone and uploaded every 30 seconds, so a dead zone loses nothing.
 
 const STATE_KEY = "patrol_state";
@@ -57,15 +60,18 @@ export default function PatrolBar() {
   const [state, setState] = useState<State | null>(null);
   const [resume, setResume] = useState<State | null>(null);
   const [gps, setGps] = useState<"waiting" | "ok" | "weak" | "denied" | "error">("waiting");
-  const [lock, setLock] = useState<"on" | "off" | "unsupported">("off");
+  const [lock, setLock] = useState<"on" | "off" | "unsupported" | "native">("off");
   const [hidden, setHidden] = useState(false);
   const [pending, setPending] = useState(0);
+  const [isApp, setIsApp] = useState(false); // set after the first render, so the server and phone render the same text
+  useEffect(() => setIsApp(isNativeApp()), []);
   const [, tick] = useState(0);
 
   const stateRef = useRef<State | null>(null);
   const queue = useRef<PatrolPoint[]>([]);
   const last = useRef<PatrolPoint | null>(null);
   const watchId = useRef<number | null>(null);
+  const bg = useRef<ReturnType<typeof backgroundGps>>(null);
   const wake = useRef<WakeLock | null>(null);
   const sending = useRef(false);
 
@@ -109,13 +115,41 @@ export default function PatrolBar() {
   const stopWatching = () => {
     if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current);
     watchId.current = null;
+    if (bg.current) void bg.current.stop().catch(() => {});
+    bg.current = null;
     void wake.current?.release().catch(() => {});
     wake.current = null;
   };
 
+  // one GPS fix, from either the browser or the native background GPS
+  const onFix = useCallback(
+    (lat: number, lng: number, accuracy: number, timeMs: number) => {
+      const cur = stateRef.current;
+      if (!cur) return;
+      if (accuracy > MAX_ACCURACY_M) {
+        setGps("weak");
+        return;
+      }
+      setGps("ok");
+      const p: PatrolPoint = { lat, lng, acc: Math.round(accuracy), at: new Date(timeMs || Date.now()).toISOString() };
+      const prev = last.current;
+      const d = prev ? meters(prev.lat, prev.lng, p.lat, p.lng) : Infinity;
+      if (d < RECORD_EVERY_M) return;
+      if (prev && d < 5000) cur.meters += d;
+      last.current = p;
+      queue.current.push(p);
+      setState({ ...cur });
+      save();
+      if (queue.current.length >= 20) void flush(cur.session);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [flush],
+  );
+
   const start = useCallback(
     (from?: State) => {
-      if (!("geolocation" in navigator)) {
+      const native = backgroundGps();
+      if (!native && !("geolocation" in navigator)) {
         setGps("error");
         return;
       }
@@ -127,33 +161,36 @@ export default function PatrolBar() {
       setHidden(false);
       setGps("waiting");
       save();
+      if (native) {
+        // the app: native background GPS (asks for location permission the first time)
+        bg.current = native;
+        setLock("native");
+        native
+          .start(
+            {
+              backgroundTitle: "Patrolling",
+              backgroundMessage: "Recording the streets you cover. Tap to open the crew app.",
+              requestPermissions: true,
+              stale: false,
+              distanceFilter: Math.round(RECORD_EVERY_M / 2),
+            },
+            (loc, err) => {
+              if (err) return setGps(err.code === "NOT_AUTHORIZED" ? "denied" : "error");
+              if (loc && !loc.simulated) onFix(loc.latitude, loc.longitude, loc.accuracy, loc.time ?? Date.now());
+            },
+          )
+          .catch(() => setGps("error"));
+        return;
+      }
       void keepAwake();
       watchId.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          const cur = stateRef.current;
-          if (!cur) return;
-          if (pos.coords.accuracy > MAX_ACCURACY_M) {
-            setGps("weak");
-            return;
-          }
-          setGps("ok");
-          const p: PatrolPoint = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Math.round(pos.coords.accuracy), at: new Date(pos.timestamp || Date.now()).toISOString() };
-          const prev = last.current;
-          const d = prev ? meters(prev.lat, prev.lng, p.lat, p.lng) : Infinity;
-          if (d < RECORD_EVERY_M) return;
-          if (prev && d < 5000) cur.meters += d;
-          last.current = p;
-          queue.current.push(p);
-          setState({ ...cur });
-          save();
-          if (queue.current.length >= 20) void flush(cur.session);
-        },
+        (pos) => onFix(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, pos.timestamp || Date.now()),
         (err) => setGps(err.code === 1 ? "denied" : "error"),
         { enableHighAccuracy: true, maximumAge: 5000, timeout: 30_000 },
       );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flush, keepAwake],
+    [flush, keepAwake, onFix],
   );
 
   const stop = useCallback(() => {
@@ -191,6 +228,11 @@ export default function PatrolBar() {
       else void flush(s.session);
     }, FLUSH_MS);
     const onVis = () => {
+      if (bg.current) {
+        // the app keeps recording in the background: just upload what was collected when it comes back
+        if (document.visibilityState === "visible") void flush(stateRef.current?.session);
+        return;
+      }
       if (document.visibilityState === "visible") {
         if (stateRef.current) void keepAwake();
       } else setHidden(true);
@@ -247,7 +289,8 @@ export default function PatrolBar() {
             </button>
             <span style={{ ...note, margin: 0, flex: "1 1 220px" }}>
               Driving around looking? Turn this on. It records the streets you cover (only while it&apos;s on) so crews don&apos;t double up. Kept{" "}
-              {KEEP_DAYS} days. Keep this page open, phone on a charger.
+              {KEEP_DAYS} days.{" "}
+              {isApp ? "Works with the screen locked." : "Keep this page open, phone on a charger."}
               {pending > 0 && ` ${pending} points waiting to upload.`}
             </span>
           </div>
@@ -264,7 +307,9 @@ export default function PatrolBar() {
 
   const warn =
     gps === "denied"
-      ? "Location is blocked. Allow location for this site in your browser settings, then tap Stop and Start."
+      ? lock === "native"
+        ? "Location is off for the Crew app. Open Settings, allow location (Always keeps patrol going with the screen locked), then tap Stop and Start."
+        : "Location is blocked. Allow location for this site in your browser settings, then tap Stop and Start."
       : gps === "error"
         ? "Can't get a GPS fix. Check that location is on."
         : gps === "weak"
@@ -284,8 +329,15 @@ export default function PatrolBar() {
         </button>
       </div>
       {warn && <p style={{ ...note, opacity: 1, color: "#b45309", fontWeight: 600 }}>{warn}</p>}
+      {gps === "denied" && bg.current && (
+        <button type="button" style={{ ...btn("transparent", "inherit"), border: "1px solid currentColor", marginTop: 8 }} onClick={() => void bg.current?.openSettings()}>
+          Open Settings
+        </button>
+      )}
       <p style={note} data-testid="patrol-lock">
-        {lock === "on"
+        {lock === "native"
+          ? "Keeps recording with the screen locked or another app open. Stop it when you're done."
+          : lock === "on"
           ? "Screen is kept on while patrolling."
           : lock === "unsupported"
             ? "This phone can't keep the screen on from a web page: set Auto-Lock to Never while patrolling, or it will pause when the screen locks."

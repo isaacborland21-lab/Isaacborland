@@ -143,6 +143,32 @@ export async function loadSnowType(db: Db): Promise<SnowType> {
   return (!res.error && cleanSnowType(res.data?.value)) || "light";
 }
 
+// Route start times and "done by" times are kept in snow_dispatch_settings, one row each:
+// time_route_<route id> and time_spot_<placement id>, value "HH:MM". No row = no time set.
+export type TimeKind = "route" | "spot";
+const timeKey = (kind: TimeKind, id: number) => `time_${kind}_${id}`;
+
+/** Every time that's set. A failed read just means no times are shown. */
+export async function loadTimes(db: Db): Promise<{ route: Map<number, string>; spot: Map<number, string> }> {
+  const out = { route: new Map<number, string>(), spot: new Map<number, string>() };
+  const res = await db.from("snow_dispatch_settings").select("key, value").like("key", "time_%");
+  if (res.error || !res.data) return out;
+  for (const row of res.data as { key: string; value: string }[]) {
+    const m = /^time_(route|spot)_(\d+)$/.exec(row.key);
+    if (m) out[m[1] as TimeKind].set(Number(m[2]), row.value);
+  }
+  return out;
+}
+
+/** Set or clear one time. Returns an error message, or null when saved. */
+export async function saveTime(db: Db, kind: TimeKind, id: number, time: string | null): Promise<string | null> {
+  const key = timeKey(kind, id);
+  const res = time
+    ? await db.from("snow_dispatch_settings").upsert({ key, value: time, updated_at: new Date().toISOString() }, { onConflict: "key" })
+    : await db.from("snow_dispatch_settings").delete().eq("key", key);
+  return res.error ? res.error.message : null;
+}
+
 /** Shared plans for a set of places at one snow type (the drawing the crew follows), grouped by place id. */
 export async function loadPlans(db: Db, placeIds: number[], type: SnowType): Promise<Map<number, PlanGeojson>> {
   const byPlace = new Map<number, PlanGeojson>();

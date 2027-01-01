@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { autoCity, isDate, localDate } from "@/lib/graffiti";
 import { fail, fetchAll, isResponse, loadSettings, requireGraffiti } from "@/lib/graffitiServer";
-import { PATROL_ENABLED, PatrolPoint, cellCity, cellsVisited, cleanPoint, crewColor, toLines } from "@/lib/patrol";
+import { PATROL_ENABLED, PatrolPoint, cellCity, cellsVisited, WO_PATROL_PREFIX, cleanPoint, crewColor, toLines } from "@/lib/patrol";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -96,6 +96,7 @@ export async function GET(request: Request) {
         .select("user_name, user_id, session, lat, lng, at")
         .gte("at", start)
         .lt("at", end)
+        .not("session", "like", `${WO_PATROL_PREFIX}%`) // the owner's work order test stays private
         .order("at", { ascending: true })
         .order("id", { ascending: true })
         .range(a, b) as unknown as PromiseLike<{ data: Row[] | null; error: { message: string } | null }>,

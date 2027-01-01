@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { fail, isResponse } from "@/lib/graffitiServer";
 import { StatusAction, applyStatus, cleanAddress, cleanLocName, cleanNotes, cleanPin, cleanSnowTypes } from "@/lib/snowDispatch";
-import { LOC_COLS, dbError, loadPlaces, loadRouteNames, loadSnowType, logDispatch, noStore, requireDispatch, toLocation, withPlace } from "@/lib/snowDispatchServer";
+import { cleanTime } from "@/lib/snowRouteOrder";
+import { LOC_COLS, dbError, loadPlaces, loadRouteNames, loadSnowType, logDispatch, noStore, requireDispatch, saveTime, toLocation, withPlace } from "@/lib/snowDispatchServer";
 import { recordPush } from "@/lib/snowInvoiceServer";
 
 export const dynamic = "force-dynamic";
@@ -72,6 +73,13 @@ export async function PUT(request: Request, { params }: Ctx) {
   // ---- edit: owner or a snow manager ----
   if (!who.manage) return fail("Only Isaac or a snow manager can change a spot.", 403);
   const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
+  if (has("by_time")) {
+    const t = cleanTime(body.by_time);
+    if (!t.ok) return fail("That time isn't valid.", 400);
+    const err = await saveTime(db, "spot", id, t.time);
+    if (err) return dbError(err);
+    return NextResponse.json({ location: { ...location, by_time: t.time } }, { headers: noStore });
+  }
   // Split the edit: name/pin/address/notes belong to the SHARED place; everything else is this placement.
   const patch: Record<string, unknown> = {}; // placement (per route)
   const placePatch: Record<string, unknown> = {}; // shared spot (every route it's on)

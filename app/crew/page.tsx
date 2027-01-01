@@ -13,6 +13,7 @@ import { JOB_TYPES, JobType, canUseJobType } from "@/lib/jobs";
 import { canUseSnow } from "@/lib/snow";
 import { canUseSidewalks } from "@/lib/sidewalks";
 import type { PublicMetadata } from "@/lib/supabaseAdmin";
+import { isNativeApp, setupPush } from "@/lib/native";
 
 // Crew entry point: sign in here and pick the kind of job (graffiti, work order, lawn care, other, snow removal, sidewalks), then log it.
 // Snow removal is not a log: it shows where the phone is and the plow route PDF for that area.
@@ -38,6 +39,11 @@ const wrap = {
   zIndex: 1,
 };
 
+const appSignInAppearance = {
+  ...clerkAppearance,
+  elements: { ...clerkAppearance.elements, socialButtonsRoot: { display: "none" }, dividerRow: { display: "none" } },
+};
+
 export default function CrewPage() {
   const { user, isLoaded, isSignedIn } = useUser();
   const [kind, setKind] = useState<Kind>("graffiti");
@@ -53,6 +59,19 @@ export default function CrewPage() {
       /* private mode: skip */
     }
   }, [isLoaded, isSignedIn]);
+
+  // Google refuses to sign anyone in inside an app, so the installed app shows only email sign-in.
+  const [inApp, setInApp] = useState(false); // set after the first render, so the server and phone render the same thing
+  useEffect(() => setInApp(isNativeApp()), []);
+
+  // Inside the installed app: turn on crew alerts for this phone (no-op in a normal browser).
+  const hasAnyAccess = (() => {
+    const m = (user?.publicMetadata ?? {}) as PublicMetadata;
+    return m.owner === true || ["graffiti", "workorders", "lawn", "otherjobs", "snow", "sidewalks"].some((k) => (m.tabAdmin as Record<string, boolean> | undefined)?.[k] === true);
+  })();
+  useEffect(() => {
+    if (isLoaded && isSignedIn && hasAnyAccess) setupPush();
+  }, [isLoaded, isSignedIn, hasAnyAccess]);
 
   // Remember the last kind of job picked on this phone (graffiti is always the starting point on a fresh phone).
   useEffect(() => {
@@ -100,10 +119,12 @@ export default function CrewPage() {
               Graffiti, work orders, lawn care, snow removal and sidewalks. Invite-only.
             </p>
           </div>
-          <SignIn routing="hash" forceRedirectUrl="/crew" appearance={clerkAppearance} />
-          <a href="/sign-in" style={{ fontFamily: mono, fontSize: 13, color: "var(--text-dim)", marginTop: 24 }}>
-            ← Back
-          </a>
+          <SignIn routing="hash" forceRedirectUrl="/crew" appearance={inApp ? appSignInAppearance : clerkAppearance} />
+          {!inApp && (
+            <a href="/sign-in" style={{ fontFamily: mono, fontSize: 13, color: "var(--text-dim)", marginTop: 24 }}>
+              ← Back
+            </a>
+          )}
         </main>
       </>
     );

@@ -113,6 +113,8 @@ export type DispatchRoute = {
   position: number;
   pdf_route_id: string | null;
   created_at: string;
+  /** When the crew starts this route, "HH:MM" (attached by the board loader). */
+  start_time?: string | null;
   /** Everyone assigned to this route (attached by the board loader). */
   assignees?: RouteAssignee[];
 };
@@ -141,6 +143,8 @@ export type DispatchLocation = {
   address: string | null;
   /** Snow types this spot is skipped for; empty means it's plowed in every storm. */
   inactive_types: SnowType[];
+  /** When this spot has to be done by on this route, "HH:MM" (attached by the board loader). */
+  by_time?: string | null;
   /** Set by the server: true when the location is assigned to the signed-in person. */
   mine?: boolean;
   /** Owner reference photos (oldest first). Missing = none loaded. */

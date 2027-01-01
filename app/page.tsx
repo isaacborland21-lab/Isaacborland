@@ -15,6 +15,8 @@ import { readUrl, writeUrl } from "@/lib/urlState";
 import { MergeCounts, MergeRecord, describeCounts } from "@/lib/accountMerge";
 import { APPROVE_ROLES, ROLES, ROLE_LABEL, Role, applyRole, isRole, isWaitingForAccess, roleOf } from "@/lib/roles";
 import AliveBackground from "./AliveBackground";
+import { isNativeApp } from "@/lib/native";
+import CrewAlert from "./CrewAlert";
 import { PointerEffects, TabInk } from "./motion";
 import { DEFAULT_PLAN } from "./foodDefaults";
 
@@ -958,6 +960,10 @@ function AdminTab({
         );
       })()}
 
+      <div style={{ borderTop: "1px solid var(--surface-border)", paddingTop: 16, marginBottom: 20 }}>
+        <CrewAlert />
+      </div>
+
       <AccountMerger users={users} onChanged={reloadUsers} />
 
       <p style={{ fontFamily: sans, fontSize: 13, color: "var(--text-dim)", margin: "0 0 16px 0", borderTop: "1px solid var(--surface-border)", paddingTop: 16 }}>
@@ -1403,6 +1409,8 @@ export default function HomePage() {
     !realMeta.tabAdmin?.food &&
     !realMeta.tabAdmin?.poker;
   const [crewRedirect, setCrewRedirect] = useState(false);
+  const [inApp, setInApp] = useState(false); // the installed app opens on /crew and has no browser Back button
+  useEffect(() => setInApp(isNativeApp()), []);
   useEffect(() => {
     if (!isLoaded || !user) return;
     let flagged = false;
@@ -1543,6 +1551,11 @@ export default function HomePage() {
               />
               <p className="site-name">isaacborland.com</p>
             </div>
+            {inApp && (
+              <a href="/crew" style={{ display: "inline-block", padding: "10px 0", fontFamily: mono, fontSize: 14, color: "var(--accent)" }}>
+                ← Back to Crew
+              </a>
+            )}
             <h1 className="greeting">
               {now ? greetingFor(now.getHours()) : "Welcome"}
               {firstName ? (

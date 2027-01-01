@@ -99,13 +99,11 @@ export default function SidewalkInvoicePage() {
         <div className={styles.bar}>
           <div className={`${styles.panel} ${error ? styles.bad : ""}`}>
             {error ?? "Loading..."}
-            {error && (
-              <p style={{ margin: "8px 0 0" }}>
-                <a className={`${styles.btn} ${styles.sec}`} href="/">
-                  Back
-                </a>
-              </p>
-            )}
+            <p style={{ margin: "8px 0 0" }}>
+              <a className={`${styles.btn} ${styles.sec}`} href="/?tab=sidewalks">
+                {"\u2190"} Back to sidewalks
+              </a>
+            </p>
           </div>
         </div>
       </div>

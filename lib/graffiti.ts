@@ -209,14 +209,16 @@ function parseCoord(v: string | undefined, limit: number): number | null {
  * The moment a photo was taken (ms). The phone sends it as photo_at so a slow
  * upload on bad signal doesn't stretch the job. Anything in the future or
  * older than 12 hours is ignored and the server clock is used instead.
+ * A job saved on the phone with no signal (offline queue, sent with offline=1) can be up to 7 days old.
  */
-export function photoTime(photoAt: string | undefined, nowMs: number): number {
+export function photoTime(photoAt: string | undefined, nowMs: number, offline = false): number {
   const s = (photoAt ?? "").trim();
   if (s === "") return nowMs;
   const n = Number(s);
   if (!Number.isFinite(n)) return nowMs;
   const c = Math.round(n);
-  if (c >= nowMs - 12 * 3600_000 && c <= nowMs + 5 * 60_000) return Math.min(c, nowMs);
+  const maxAge = offline ? 7 * 24 * 3600_000 : 12 * 3600_000;
+  if (c >= nowMs - maxAge && c <= nowMs + 5 * 60_000) return Math.min(c, nowMs);
   return nowMs;
 }
 
@@ -338,7 +340,7 @@ export function computeCreate(fields: Fields, nowMs: number, tz: string = "Ameri
   let duration: number | null = null;
   if (mode === "start") {
     status = "in_progress";
-    started = iso(photoTime(fields.photo_at, nowMs));
+    started = iso(photoTime(fields.photo_at, nowMs, fields.offline === "1"));
   } else if (mode === "done") {
     status = "removed";
     finished = removed = iso(whenMs);
@@ -448,7 +450,7 @@ export function computeUpdate(
     if (!isStatus(status)) return { ok: false, error: "Bad status" };
     patch.status = status;
     if (status === "in_progress") {
-      if (row.started_at === null) patch.started_at = iso(photoTime(fields.photo_at, nowMs));
+      if (row.started_at === null) patch.started_at = iso(photoTime(fields.photo_at, nowMs, fields.offline === "1"));
       if (row.status === "removed") {
         // Reopening a finished job (often a mis-tap) keeps its finish time and minutes, so tapping
         // "Removed" again puts it back exactly as it was. Only a new after photo re-times it.
@@ -468,7 +470,7 @@ export function computeUpdate(
         patch.removed_at = row.finished_at;
       } else {
         // the clock stops when the after photo was taken (never before the job started)
-        let finishMs = photoTime(fields.photo_at, nowMs);
+        let finishMs = photoTime(fields.photo_at, nowMs, fields.offline === "1");
         if (row.started_at !== null) {
           const startMs = Date.parse(row.started_at);
           if (!Number.isNaN(startMs)) finishMs = Math.max(finishMs, startMs);

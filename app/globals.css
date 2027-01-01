@@ -959,7 +959,7 @@ textarea:focus-visible {
 
 @media (max-width: 720px) {
   .shell {
-    padding: 16px 16px calc(104px + env(safe-area-inset-bottom));
+    padding: calc(16px + env(safe-area-inset-top)) 16px calc(104px + env(safe-area-inset-bottom));
   }
   .shell .card {
     padding: 16px;

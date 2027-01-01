@@ -63,8 +63,23 @@ export function TabInk({ on }: { on: string }) {
       if (first) first = false; // fires once on observe
       else place(false);
     });
-    ro.observe(row);
-    return () => ro.disconnect();
+    // Watch each tab as well as the row: a tab that shows up late (once access loads) or a font swap moves the
+    // tabs without changing the row's own size.
+    const watch = () => {
+      ro.observe(row);
+      for (const c of Array.from(row.children)) if (c !== ink) ro.observe(c);
+    };
+    watch();
+    const mo = new MutationObserver(() => {
+      ro.disconnect(); // drop tabs that were removed
+      watch();
+      place(false);
+    });
+    mo.observe(row, { childList: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
   }, [on]);
 
   return <span ref={ref} className="tab-ink" aria-hidden="true" />;

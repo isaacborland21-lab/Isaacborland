@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseAdmin";
 import { Db, fail, isResponse } from "@/lib/graffitiServer";
 import { Crew, MAX_LOCATIONS_PER_ROUTE, cleanAddress, cleanLocName, cleanNotes, cleanPin, cleanRouteName, parseImportList } from "@/lib/snowDispatch";
-import { LOC_COLS, ROUTE_COLS, dbError, loadPlaces, loadRouteAssignees, noStore, requireDispatch, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
+import { cleanTime } from "@/lib/snowRouteOrder";
+import { LOC_COLS, ROUTE_COLS, dbError, loadPlaces, loadRouteAssignees, noStore, requireDispatch, saveTime, toLocation, toRoute, withPlace } from "@/lib/snowDispatchServer";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,8 @@ export async function PUT(request: Request, { params }: Ctx) {
   let body: {
     name?: unknown;
     position?: unknown;
+    order?: unknown; // placement ids, first stop first
+    start_time?: unknown; // "HH:MM", or null to clear
     assign?: unknown; // Clerk user id, or null to unassign the whole route
     assign_name?: unknown;
     balance?: unknown; // Crew[] to round-robin the route across
@@ -33,6 +36,9 @@ export async function PUT(request: Request, { params }: Ctx) {
   const db = getSupabaseAdmin();
   const has = (k: string) => Object.prototype.hasOwnProperty.call(body, k);
 
+  const start = cleanTime(body.start_time);
+  if (!start.ok) return fail("That time isn't valid.", 400);
+
   const patch: Record<string, unknown> = {};
   if (has("name")) {
     const n = cleanRouteName(body.name);
@@ -45,6 +51,17 @@ export async function PUT(request: Request, { params }: Ctx) {
     const up = await db.from("snow_dispatch_routes").update(patch).eq("id", id).select(ROUTE_COLS).single();
     if (up.error) return dbError(up.error.message);
     if (!up.data) return fail("Route not found.", 404);
+  }
+
+  if (has("start_time")) {
+    const err = await saveTime(db, "route", id, start.time);
+    if (err) return dbError(err);
+  }
+
+  // the order the spots are plowed in
+  if (Array.isArray(body.order)) {
+    const err = await saveOrder(db, id, body.order.map(Number));
+    if (err) return dbError(err);
   }
 
   // assign the whole route to one person (or clear it)
@@ -93,6 +110,26 @@ export async function PUT(request: Request, { params }: Ctx) {
     { route: { ...toRoute(routeRes.data), assignees }, locations: rows.map((r) => toLocation(withPlace(r as Record<string, unknown>, places), who.userId)) },
     { headers: noStore },
   );
+}
+
+/** Number the route's spots in the order given. Spots the sender didn't know about (just added) go last, in their old order. */
+async function saveOrder(db: Db, routeId: number, order: number[]): Promise<string | null> {
+  const cur = await db.from("snow_dispatch_locations").select("id, position").eq("route_id", routeId).order("position", { ascending: true }).order("id", { ascending: true });
+  if (cur.error) return cur.error.message;
+  const rows = (cur.data ?? []).map((r) => ({ id: Number(r.id), position: Number(r.position) }));
+  const here = new Set(rows.map((r) => r.id));
+  const wanted = Array.from(new Set(order)).filter((x) => here.has(x));
+  const known = new Set(wanted);
+  const next = [...wanted, ...rows.map((r) => r.id).filter((x) => !known.has(x))];
+  const was = new Map(rows.map((r) => [r.id, r.position]));
+  const now = new Date().toISOString();
+  const moved = next.map((id, position) => ({ id, position })).filter((m) => was.get(m.id) !== m.position);
+  for (let i = 0; i < moved.length; i += 20) {
+    const done = await Promise.all(moved.slice(i, i + 20).map((m) => db.from("snow_dispatch_locations").update({ position: m.position, updated_at: now }).eq("id", m.id).eq("route_id", routeId)));
+    const bad = done.find((d) => d.error);
+    if (bad?.error) return bad.error.message;
+  }
+  return null;
 }
 
 async function balanceRoute(db: Db, routeId: number, crew: Crew[]): Promise<string | null> {

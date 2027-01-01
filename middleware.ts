@@ -10,7 +10,8 @@ import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 // Sidewalk photo links for Google My Maps (/api/sidewalks/mymaps/photo/<sig>/<name>) are public on purpose: My Maps can't
 // sign in. Each link only opens with the signature the owner's My Maps export put in it.
 // robots.txt and the home-screen manifest must load without a session (search engines and the phone fetch them signed out).
-const isPublicRoute = createRouteMatcher(["/sign-in(.*)", "/crew(.*)", "/api/webhooks/clerk", "/share/map/(.*)", "/api/share/map/(.*)", "/api/sidewalks/mymaps/photo/(.*)", "/robots.txt", "/manifest.webmanifest"]);
+// The privacy policy (/privacy) is public because the App Store needs a link anyone can open.
+const isPublicRoute = createRouteMatcher(["/sign-in(.*)", "/crew(.*)", "/api/webhooks/clerk", "/share/map/(.*)", "/api/share/map/(.*)", "/api/sidewalks/mymaps/photo/(.*)", "/robots.txt", "/manifest.webmanifest", "/privacy"]);
 
 export default clerkMiddleware((auth, req) => {
   if (!isPublicRoute(req)) {
