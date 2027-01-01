@@ -9,7 +9,7 @@ import { SheetTop, useSwipeClose } from "../swipeClose";
 import { apiJson, geocodeAddress, lookupPlace, nearestStreet, shrinkPhoto } from "../graffiti/clientUtil";
 import { Elapsed, PhotoButton, errMsg } from "../graffiti/GraffitiTab";
 import { MorePhotos } from "./MorePhotos";
-import { TodoView, useTodos } from "./TodoList";
+import { TodoCard, TodoView, Todos, useTodos } from "./TodoList";
 import { fmtDur, localDate } from "@/lib/graffiti";
 import { isOpen } from "@/lib/sidewalkTodos";
 import {
@@ -297,6 +297,16 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
   const todoCount = todoList.todos.filter(isOpen).length;
   const myOnSite = rows.filter((r) => r.status === "on_site" && r.mine);
   const opened = openId !== null ? rows.find((r) => r.id === openId) ?? null : null;
+  /** Logged by address instead: the server took it off the to-do list, so refresh that or its report shows next to the job. */
+  const created = (r: Sidewalk) => {
+    upsert(r);
+    void todoList.reload();
+  };
+  /** A to-do's before photo made a job: show it on the Log screen. */
+  const started = (r: Sidewalk) => {
+    upsert(r);
+    setView("log");
+  };
 
   return (
     <div className={styles.root} data-testid="sidewalks-tab">
@@ -348,7 +358,7 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
         {myOnSite.map((r) => (
           <OnSiteCard key={r.id} row={r} tz={tz} toast={toast} onSaved={upsert} onPhotos={putPhotos} onEdit={() => setOpenId(r.id)} />
         ))}
-        <ArriveForm rows={rows} tz={tz} busyElsewhere={myOnSite.length > 0} toast={toast} onCreated={upsert} />
+        <ArriveForm rows={rows} tz={tz} busyElsewhere={myOnSite.length > 0} toast={toast} onCreated={created} />
       </section>
 
       <section hidden={view !== "todo"} aria-label="To-do list">
@@ -357,15 +367,20 @@ export default function SidewalksTab({ isOwner }: { isOwner: boolean }) {
           rows={rows}
           tz={tz}
           toast={toast}
-          onStarted={(r) => {
-            upsert(r);
-            setView("log");
-          }}
+          onStarted={started}
         />
       </section>
 
       <section hidden={view !== "list"} aria-label="Sidewalk list">
-        <ListView rows={rows} tz={tz} loaded={loaded} onOpen={setOpenId} />
+        <ListView
+          rows={rows}
+          todoList={todoList}
+          tz={tz}
+          loaded={loaded && todoList.loaded}
+          toast={toast}
+          onOpen={setOpenId}
+          onStarted={started}
+        />
         {truncated && <div className={styles.note}>Showing the newest 900 properties.</div>}
       </section>
 
@@ -779,7 +794,25 @@ function ArriveForm({
    List
    ====================================================================== */
 
-function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; loaded: boolean; onOpen: (id: number) => void }) {
+/** Every job, plus every to-do address reported clear or not clear (a started one is already a job). Reports are never billed. */
+function ListView({
+  rows,
+  todoList,
+  tz,
+  loaded,
+  toast,
+  onOpen,
+  onStarted,
+}: {
+  rows: Sidewalk[];
+  todoList: Todos;
+  tz: string;
+  loaded: boolean;
+  toast: Toast;
+  onOpen: (id: number) => void;
+  onStarted: (r: Sidewalk) => void;
+}) {
+  const { todos } = todoList;
   const [range, setRange] = useState<"this" | "last" | "all">("this");
   const [q, setQ] = useState("");
   const today = todayIn(tz);
@@ -787,15 +820,18 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
     const cur = periodOf(today);
     const p: Period | null = range === "this" ? cur : range === "last" ? shiftPeriod(cur, -1) : null;
     const s = q.trim().toLowerCase();
-    return rows
-      .filter(
-        (r) =>
-          (!p || inPeriod(r.work_date, p)) &&
-          (!s || `${r.address} ${r.notes ?? ""} ${r.created_by_name ?? ""} ${r.done_by_name ?? ""}`.toLowerCase().includes(s)),
-      )
-      // newest first, also for a property just typed in with an earlier date (it used to land on top)
-      .sort((a, b) => b.work_date.localeCompare(a.work_date) || (b.arrived_at ?? "").localeCompare(a.arrived_at ?? "") || b.id - a.id);
-  }, [rows, range, q, today]);
+    const fits = (day: string, text: string) => (!p || inPeriod(day, p)) && (!s || text.toLowerCase().includes(s));
+    const jobs = rows
+      .filter((r) => fits(r.work_date, `${r.address} ${r.notes ?? ""} ${r.created_by_name ?? ""} ${r.done_by_name ?? ""}`))
+      .map((job) => ({ kind: "job" as const, id: job.id, day: job.work_date, at: job.arrived_at ?? "", job }));
+    const reports = todos.flatMap((todo) => {
+      if ((todo.status !== "clear" && todo.status !== "not_clear") || !todo.checked_at) return [];
+      const day = localDate(todo.checked_at, tz);
+      return fits(day, `${todo.address} ${todo.checked_by_name ?? ""}`) ? [{ kind: "report" as const, id: todo.id, day, at: todo.checked_at, todo }] : [];
+    });
+    // newest first, also for a property just typed in with an earlier date (it used to land on top)
+    return [...jobs, ...reports].sort((a, b) => b.day.localeCompare(a.day) || (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0) || b.id - a.id);
+  }, [rows, todos, range, q, today, tz]);
 
   return (
     <>
@@ -807,12 +843,15 @@ function ListView({ rows, tz, loaded, onOpen }: { rows: Sidewalk[]; tz: string; 
         </select>
         <input type="text" aria-label="Search" placeholder="Search address / notes / crew" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
+      {todoList.loadErr && <div className={extra.warn}>Couldn&apos;t refresh the reported addresses: {todoList.loadErr}</div>}
       {!loaded ? (
         <div className={styles.empty}>Loading…</div>
       ) : shown.length === 0 ? (
-        <div className={styles.empty}>{rows.length ? "Nothing here for that period." : "No properties logged yet. Tap Log."}</div>
+        <div className={styles.empty}>{rows.length || todos.some((x) => x.checked_at) ? "Nothing here for that period." : "No properties logged yet. Tap Log."}</div>
       ) : (
-        shown.map((r) => {
+        shown.map((x) => {
+          if (x.kind === "report") return <TodoCard key={`report-${x.id}`} todo={x.todo} list={todoList} rows={rows} tz={tz} toast={toast} onStarted={onStarted} />;
+          const r = x.job;
           const min = minutesOnSite(r);
           const away = minutesAway(r);
           const src = sidewalkPhoto(r.after_photo || r.before_photo);
