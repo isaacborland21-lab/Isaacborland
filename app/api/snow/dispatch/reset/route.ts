@@ -6,10 +6,10 @@ import { LOC_COLS, dbError, loadPlaces, loadRouteNames, loadSnowType, logDispatc
 export const dynamic = "force-dynamic";
 
 /**
- * POST — reset every spot on the board back to "to do", clearing who started/finished it, and unassign
- * everyone: both per-spot assignments and whole-route assignees are cleared so a fresh storm starts with
- * nobody assigned. Owner only. Who started and finished each spot is copied to the plow log first, so the
- * reset never loses the record of the work.
+ * POST — reset every spot on the board back to "to do", clearing who started/finished it. Who is assigned to
+ * each route and spot stays as it is, so crew keep their routes and maps from storm to storm; change those in
+ * the Assign tab. Owner or snow manager only. Who started and finished each spot is copied to the plow log
+ * first, so the reset never loses the record of the work.
  */
 export async function POST() {
   const who = await requireDispatch();
@@ -36,17 +36,5 @@ export async function POST() {
     .select("id");
   if (up.error) return dbError(up.error.message);
 
-  // Also clear every assignment so the next storm starts fresh: per-spot assignments...
-  const unassignSpots = await db
-    .from("snow_dispatch_locations")
-    .update({ assigned_to: null, assigned_name: null, updated_at: now })
-    .not("assigned_to", "is", null)
-    .select("id");
-  if (unassignSpots.error) return dbError(unassignSpots.error.message);
-
-  // ...and the whole-route assignees (route groups).
-  const clearRoutes = await db.from("snow_dispatch_route_assignees").delete().not("route_id", "is", null);
-  if (clearRoutes.error) return dbError(clearRoutes.error.message);
-
-  return NextResponse.json({ reset: up.data?.length ?? 0, unassigned: unassignSpots.data?.length ?? 0 }, { headers: noStore });
+  return NextResponse.json({ reset: up.data?.length ?? 0 }, { headers: noStore });
 }
