@@ -134,3 +134,5 @@
 .tagNotClear { display: inline-block; font-weight: 700; padding: 1px 8px; border-radius: 999px; color: #fff; margin-right: 4px; font-size: 12px; }
 .tagClear { background: #22a55a; }
 .tagNotClear { background: #e5484d; }
+/* Job status badge (cleared, salted...): neutral, so it doesn't read as on site / done */
+.jobBadge { background: var(--surface); color: var(--text); border: 1px solid var(--surface-border); }

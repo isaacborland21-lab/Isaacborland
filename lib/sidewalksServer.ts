@@ -2,12 +2,12 @@ import { createHmac, timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
 import { currentUser } from "@/lib/currentUser";
 import { Db, fail, loadSettings } from "@/lib/graffitiServer";
-import { Sidewalk, SidewalkPhoto, canReportSidewalks, canUseSidewalks } from "@/lib/sidewalks";
+import { Sidewalk, SidewalkPhoto, canReportSidewalks, canUseSidewalks, isJobStatus } from "@/lib/sidewalks";
 
 // Server-only helpers for the Delinquent sidewalks API routes. Never import from a client component.
 
 export const SIDEWALK_COLS =
-  "id, status, address, lat, lng, work_date, arrived_at, left_at, breaks, sqft, sections, asked_to_leave, notes, before_photo, after_photo, created_at, created_by, created_by_name, done_by_name, sidewalk_photos(id, name, added_by_name, created_at)";
+  "id, status, address, lat, lng, work_date, arrived_at, left_at, breaks, sqft, sections, asked_to_leave, notes, job_status, before_photo, after_photo, created_at, created_by, created_by_name, done_by_name, sidewalk_photos(id, name, added_by_name, created_at)";
 
 export type SidewalkWho = { userId: string; owner: boolean; name: string; /** may open the period report */ canReport: boolean };
 
@@ -52,6 +52,7 @@ export function toSidewalk(row: Record<string, unknown>, userId: string): Sidewa
     sqft: r.sqft === null || r.sqft === undefined ? null : Number(r.sqft),
     sections: Array.isArray(r.sections) && r.sections.length > 0 ? r.sections.map((x) => ({ l: Number(x.l), w: Number(x.w) })) : null,
     breaks: Array.isArray(r.breaks) && r.breaks.length > 0 ? r.breaks.map((b) => ({ out: String(b.out), back: b.back ? String(b.back) : null })) : null,
+    job_status: isJobStatus(r.job_status) ? r.job_status : null,
     before_photo: r.before_photo ?? null,
     after_photo: r.after_photo ?? null,
     photos: toPhotos(sidewalk_photos),
